@@ -376,15 +376,23 @@ export default function WordShakeWorkbook() {
       setLiveRound(res.n);
       setRoomNote("");
     } else {
-      const res = await fetch("/api/game", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          size: settings.size, minLen: settings.minLen,
-          phSound: settings.phSound, phTicked: settings.phTicked, wordOfGame: !!settings.wordOfGame,
-        }),
-      });
-      g = await res.json();
+      // The server can be asleep or restarting: say so and give the button back rather than spin forever.
+      try {
+        const res = await fetch("/api/game", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            size: settings.size, minLen: settings.minLen,
+            phSound: settings.phSound, phTicked: settings.phTicked, wordOfGame: !!settings.wordOfGame,
+          }),
+        });
+        if (!res.ok) throw new Error("status " + res.status);
+        g = await res.json();
+      } catch {
+        setBusy(false);
+        return setRoomNote("We couldn't shake the dice: the game server didn't answer. Wait a moment, then try again.");
+      }
+      setRoomNote("");
       setLiveRound(null);
       setRoundTeams(0);
       setWall(null);
