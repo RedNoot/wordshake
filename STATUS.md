@@ -16,12 +16,18 @@ _Updated 2026-11-24. Read this first in a new session, and update it as each ste
 ## In progress
 - Nothing. Full screen hasn't been tried on the classroom projector yet.
 
+## Planned: move to Cloudflare (end of Dec 2026, after school finishes)
+Agreed 2026-12-08. The goal is to lose no player data (stars, words, shop items, awards, PINs, class codes, games, home tasks).
+1. Build the Cloudflare version next to Render (Render stays live): D1 in Oceania for data, Durable Objects for live rooms in place of socket.io, Worker for the API and static files.
+2. Write a Firestore → D1 copy script. Re-run it while testing and check the counts match (classes, students, total stars).
+3. Test at wordshake.robmakes.app against a copy of real data.
+4. Switch over outside school time: pause Render, do a final copy, point the address at Cloudflare, redirect onrender.
+5. Keep Firebase untouched for a month as the rollback.
+- Open question: move to Accounts sign-in in the same go (map Firebase teachers/classes to Accounts ids)? Recommended.
+- Do the student-data check (privacy page, deletion, export) as part of the plan.
+- This replaces the old "Render custom domain" idea.
+
 ## Next (ideas waiting for a yes)
-- A **wordshake.robmakes.app** address via a Render custom domain. Steps:
-  1. Add the domain in Render (Rob).
-  2. Add a DNS-only CNAME in Cloudflare.
-  3. Add the domain to Firebase's authorised domains (Rob).
-  4. Update the portfolio links and `server/check.html`.
 - Home rounds on the Progress page, the teacher's board for home games, and a printable home note with the class code.
 
 ## Run, test, deploy
