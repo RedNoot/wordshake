@@ -13,8 +13,8 @@ _Updated 2026-11-24. Read this first in a new session, and update it as each ste
   - "Send feedback" in the teacher's settings drawer (AppReporter).
   - The end-of-round reveal uses small ← / Next → corner buttons, and there's a ⛶ Full screen button during games (F toggles it on the reveal). Live from 24 Nov.
 
-## Built, not deployed: family icon (2026-12-10)
-- Rob: "roll into the rest of the suite". Tab icon, favicon.ico and iPad home-screen icon now come from the RedNut app icon family (`D:\Branding\wordshake\icon\`, made by `D:\Branding\app-icons\build\build.py`; never hand-edit). Files in public/, links in index.html (WordShake had no icon before). A push deploys on Render, so this commit carries [skip render]. Live at the next deploy (Rob's say-so).
+## Live: family icon (2026-12-10)
+- Rob: "roll into the rest of the suite". Tab icon, favicon.ico and iPad home-screen icon now come from the RedNut app icon family (`D:\Branding\wordshake\icon\`, made by `D:\Branding\app-icons\build\build.py`; never hand-edit). Files in public/, links in index.html (WordShake had no icon before). Built with [skip render], then deployed 2026-12-10 when Rob said "Deploy all".
 
 ## In progress
 - Nothing. Full screen hasn't been tried on the classroom projector yet.
