@@ -3,7 +3,7 @@
 _Updated 2026-11-24. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
 
 ## Live
-- **DevNotes kit (2026-12-22):** the pages load `https://devnotes.robmakes.app/kit/devnotes.js` (Rob's Ctrl+Alt+N dev notes, `D:\GodotDevNotes\web`). **The DevNotes Worker must be live before this app is next deployed**, or every page view files an AppReporter "script failed to load" report. Check `https://devnotes.robmakes.app/health` first.
+- **DevNotes kit LIVE (2026-12-22):** pages load `https://devnotes.robmakes.app/kit/devnotes.js` (Rob's Ctrl+Alt+N / two-finger-hold dev notes, `D:\GodotDevNotes\web`). Live as Render b993a30.
 - Hosted on Render (free tier, sleeps when idle; a waking page covers the cold start). It auto-deploys on every push to main.
 - Class games on the big screen, plus:
   - student sign-in by class code and a 3-picture PIN, with picture practice;
