@@ -9,7 +9,7 @@ import { TeamBadge } from "./Teams.jsx";
 import { Shop } from "./Shop.jsx";
 import { balanceOf } from "../shared/shop.js";
 import { avatarOf } from "./shopView.js";
-import { PicturePad, PinPractice } from "./PicturePad.jsx";
+import { PicturePad, PinPractice, PinTiles } from "./PicturePad.jsx";
 import { CLASS_CODE_MAX, CLASS_CODE_MIN } from "../shared/pictures.js";
 import { HomeLobby, HomeControls, homeBoard, roundSettings } from "./HomeGame.jsx";
 
@@ -24,6 +24,8 @@ const ERRORS = {
   "wrong-pin": "Not quite. Try again!",
   locked: "Too many wrong tries. Wait 15 minutes, or ask your teacher.",
   "signed-out": "You've been signed out. Type your class code to sign in again.",
+  "my-apps-down": "Signing in isn't working right now. Try again in a minute, or type the game code from the big screen.",
+  locker: "That didn't open from your locker. Try your locker again, or type your class code.",
   "home-off": "Your teacher has turned off playing at home for now.",
 };
 const ENDED = {
@@ -70,6 +72,7 @@ export function Join({ initialCode }) {
   const [practice, setPractice] = useState(null);   // practising the secret pictures on joining: { pin, mode } | null
   const firstPractice = useRef(null);               // signed in for the very first time: shown once the game is joined
   const [padReset, setPadReset] = useState(0);
+  const [copyPics, setCopyPics] = useState(null);   // still learning their pictures: shown above the pad to copy
   const [room, setRoom] = useState(null);           // { code, className, roster, phase }
   const [chosen, setChosen] = useState(null);
   const [guestName, setGuestName] = useState("");
@@ -204,7 +207,8 @@ export function Join({ initialCode }) {
   };
 
   // Is this device signed in? (Its saved pass, or the cookie if the browser cleared that.) Then on to a game or home.
-  const resume = async () => {
+  const resume = async (locker = false) => {
+    if (locker) store.del(PASS_KEY);
     const res = await call("student:resume", { pass: store.get(PASS_KEY) || undefined });
     if (res.ok) { signedIn(res); return res; }
     if (res.error === "signed-out") { if (store.get(PASS_KEY)) dropPass(); setStudent(null); }
@@ -262,7 +266,7 @@ export function Join({ initialCode }) {
       if (res.practice) firstPractice.current = res.practice;   // the very first time (the class's game is open)
       return goHome(res.room);
     }
-    if (res.error === "need-pin") { setMessage(""); setPadReset(k => k + 1); setStep("pin"); return; }
+    if (res.error === "need-pin") { setMessage(""); setCopyPics(res.pictures || null); setPadReset(k => k + 1); setStep("pin"); return; }
     if (res.error === "wrong-pin") { setPadReset(k => k + 1); setMessage(res.left <= 2 ? `Not quite. ${res.left} more ${res.left === 1 ? "try" : "tries"}, then you'll have to wait.` : ERRORS["wrong-pin"]); return; }
     setMessage(ERRORS[res.error] || ERRORS.offline);
     if (res.error === "no-class") setStep("code");
@@ -349,7 +353,12 @@ export function Join({ initialCode }) {
     s.on("class:room", onClassRoom);
     s.on("student:signed-out", onSignedOut);
     s.io.on("reconnect", onReconnect);
-    resume().then(res => {
+    // From the student's My apps locker (worker/my-apps.js, GET /play): the cookie says who they are, not what an earlier
+    // student left on this device. If the locker didn't work, nobody is signed in by mistake.
+    const from = window.location.hash;
+    if (from.startsWith("#locker")) window.history.replaceState(null, "", "/join");
+    if (from === "#locker-again") { setMessage(ERRORS.locker); setStep("code"); }
+    else resume(from === "#locker").then(res => {
       if (initialCode) return enter(cleanCode(initialCode));
       if (res.ok) return goHome(res.room);
       if (res.error !== "signed-out") setMessage(ERRORS.offline);
@@ -448,7 +457,8 @@ export function Join({ initialCode }) {
         {step === "pin" && chosen && (
           <div className="ws-fade" style={{ width: "100%", display: "grid", gap: 14, justifyItems: "center" }}>
             <h1 className="ws-display" style={{ margin: 0, fontSize: 32, textAlign: "center" }}>Hi <span style={{ color: T.amber }}>{chosen.name}</span>! Tap your secret pictures</h1>
-            <div style={{ color: T.mist, fontSize: 17 }}>In the right order</div>
+            {copyPics && <PinTiles pin={copyPics} size={72} />}
+            <div style={{ color: T.mist, fontSize: 17 }}>{copyPics ? "These are yours. Tap them in this order, and try to remember them" : "In the right order"}</div>
             <PicturePad busy={busy} reset={padReset} onDone={pin => trySignIn(chosen.id, pin)} />
             <button onClick={() => { setMessage(""); setStep("classNames"); }} style={link}>Not {chosen.name}? Go back</button>
           </div>

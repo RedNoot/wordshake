@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { T } from "./theme.js";
 import { authFetch } from "./auth.js";
+import { send, signInAgain } from "./myApps.js";
 import { SOUND_BY_ID } from "./sounds.js";
 import { TrophyGrid, StickerBook } from "./Trophies.jsx";
 import { TROPHIES, AWARD_PRESETS, AWARD_LABEL_MAX, stickerPages, tierOf } from "../shared/rewards.js";
@@ -194,6 +195,20 @@ export function Progress({ classes, onDone }) {
     setData(d => ({ ...d, games: d.games.filter(x => x.id !== g.id) }));
   };
 
+  // A shared class: only its own teacher or the school's admin can wipe its stars, for everyone who uses it.
+  const cls = (classes || []).find(c => c.id === classId);
+  const clearAll = async () => {
+    const typed = window.prompt(`Clear every star, game, trophy and word jar in ${cls.name}? This is for every teacher who uses the class. Names and secret pictures stay. It can't be undone.
+
+Type CLEAR to go ahead.`);
+    if ((typed || "").trim().toUpperCase() !== "CLEAR") return;
+    const r = await send(`/api/my-apps/classes/${classId}/clear`, "POST");
+    if (r.signIn) return signInAgain();
+    if (!r.ok) return setError(r.body.error === "class-playing" ? "This class is playing right now. Try again when the game has finished."
+      : r.body.error === "owner-only" ? "Only the class's own teacher or your school's admin can do that." : "Nothing was cleared. Check your connection and try again.");
+    load(classId);
+  };
+
   const summaryOf = sid => (data && data.summaries && data.summaries[sid]) || null;
   const trophyCount = sid => Object.keys((summaryOf(sid) || {}).trophies || {}).length;
   const awardCount = sid => ((summaryOf(sid) || {}).awards || []).length;
@@ -251,7 +266,7 @@ export function Progress({ classes, onDone }) {
           <h1 className="ws-display" style={{ margin: 0, fontSize: 34 }}>Progress{data && <span style={{ color: T.mist, fontWeight: 500, fontSize: 20 }}> · {data.class.name}</span>}</h1>
           <button className="ws-btn" onClick={onDone} style={btn}>← Back</button>
         </div>
-        <div style={{ fontSize: 14, color: T.mist }}>🔒 Only you can see this. It shows student names and scores, so check it isn't on the projector.</div>
+        <div style={{ fontSize: 14, color: T.mist }}>🔒 {cls && cls.myApps ? "Only this class's teachers can see this." : "Only you can see this."} It shows student names and scores, so check it isn't on the projector.</div>
 
         {!classes || !classes.length ? (
           <div style={card}>Progress is saved for games played with a class list. Add a class in <b>My classes</b>, open a room with it, and each finished round will appear here.</div>
@@ -371,6 +386,12 @@ export function Progress({ classes, onDone }) {
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <StudentDetail key={student.id} s={student} trend={trends[student.id]} summary={summaryOf(student.id)} onGive={p => giveAward(student.id, p)} onRemove={a => removeAward(student.id, a)} onBack={() => setStudentId(null)} onRound={id => { setStudentId(null); setGameId(id); }} />
                 </div>
+              </div>
+            )}
+            {data && cls && cls.myApps && cls.boss && !student && !game && (
+              <div style={{ marginTop: 20, paddingTop: 14, borderTop: `1px solid ${T.faint}`, color: T.mist, fontSize: 14.5, display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
+                <span style={{ flex: 1, minWidth: 220 }}>Starting fresh? This wipes the class's stars, games, trophies and word jars. Names and secret pictures stay.</span>
+                <button className="ws-btn" onClick={clearAll} style={{ ...btn, color: T.red, minHeight: 44 }}>Clear stars and games</button>
               </div>
             )}
             {game && <RoundDetail g={game} students={students} onBack={() => setGameId(null)} onDelete={() => removeGame(game)} onStudent={id => { setGameId(null); setStudentId(id); }} />}

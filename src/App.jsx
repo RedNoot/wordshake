@@ -14,6 +14,8 @@ import { ClassLists } from "./ClassLists.jsx";
 import { Lobby } from "./Lobby.jsx";
 import { TeamResults, winnerLine } from "./Teams.jsx";
 import { Progress } from "./Progress.jsx";
+import { MovedNotice } from "./MovedNotice.jsx";
+import { keepNews, moveAll, movedNews, myAppsState, peekBack, signInQuietly } from "./myApps.js";
 import { Guide, guideDone, markGuideDone } from "./Guide.jsx";
 import { Opener, Celebrate, Stars, Highlights } from "./RoundEnd.jsx";
 
@@ -23,6 +25,8 @@ const roomPhaseFor = phase => (phase === "countdown" || phase === "playing" ? "p
 const ROOM_ERRORS = {
   "class-not-found": "That class list no longer exists. Pick another class.",
   offline: "Can't reach the WordShake server. Check your connection and try again.",
+  "class-moving": "That class is just moving into My apps. Try again in a few seconds.",
+  "my-apps-down": "This class's names haven't loaded yet, and My apps isn't answering. Try again in a minute, or open the room as Guests only.",
   "token-expired": "Your sign-in has expired. Sign out and sign in again.",
 };
 
@@ -86,6 +90,10 @@ export default function WordShakeWorkbook() {
   const [accountNote, setAccountNote] = useState("");
   const [isNew, setIsNew] = useState(false);
   const [classes, setClasses] = useState(null);
+  const [myApps, setMyApps] = useState(null);      // the classes shared with My apps (null: not known, or the old server)
+  const [moving, setMoving] = useState(false);      // older classes are moving into My apps right now
+  const [news, setNews] = useState(movedNews);      // what moved, until the teacher has read it
+  const [picking, setPicking] = useState(false);    // My classes opens on the dice picker
   const [guide, setGuide] = useState(null);  // the getting-started steps: null = show them to a teacher who hasn't set up yet
   const showGuide = guide ?? (!!account && !!classes && (isNew || classes.length === 0) && !guideDone());
   const hideGuide = () => { markGuideDone(); setGuide(false); };
@@ -106,6 +114,8 @@ export default function WordShakeWorkbook() {
   const [boardBox, setBoardBox] = useState(null);
   const boardRoom = useBoxSize(boardBox);
   const [saveStatus, setSaveStatus] = useState(null);  // { n, ok, retrying }: whether this round reached the class's progress
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const pausedRef = useRef(false);
@@ -153,11 +163,36 @@ export default function WordShakeWorkbook() {
     }
     setPhase(p => (p === "loading" || p === "home" ? "setup" : p));
     // A teacher with one class gets it picked for them, so a room can't open as Guests only (and save nothing) by accident.
-    authFetch("/api/classes").then(r => (r.ok ? r.json() : [])).then(cs => {
-      setClasses(cs);
-      setSettings(v => (cs.length === 1 && !cs.some(c => c.id === v.classId) ? { ...v, classId: cs[0].id } : v));
-    }).catch(() => setClasses([]));
-    resumeRoom();
+    if (peekBack()) setPhase(p => (p === "setup" ? "classes" : p));   // back from My apps' sign-in, part way through a change
+    await Promise.all([loadClasses().catch(() => setClasses([])), resumeRoom()]);
+    connectMyApps();
+  };
+  const loadClasses = async () => {
+    const r = await authFetch("/api/classes");
+    if (!r.ok) throw new Error("classes");
+    const cs = await r.json();
+    setClasses(cs);
+    setSettings(v => (cs.length === 1 && !cs.some(c => c.id === v.classId) ? { ...v, classId: cs[0].id } : v));
+  };
+  // Read the list again from My apps, and the classes with it.
+  const refreshClasses = async () => {
+    const s = await myAppsState();
+    if (s) setMyApps(s);
+    await loadClasses().catch(() => {});
+    return s;
+  };
+  // Classes are shared with My apps: fetch the latest list, and move any older classes across. Never in the way of a lesson.
+  const connectMyApps = async () => {
+    const s = await refreshClasses();
+    if (!s) return;
+    const quiet = () => !roomRef.current && !busyRef.current && ["setup", "home"].includes(phaseRef.current);
+    if (s.renew && quiet() && signInQuietly()) return;
+    if (!s.toMove || !s.ready) return;
+    setMoving(true);
+    const moved = await moveAll((from, id) => setSettings(v => (v.classId === from ? { ...v, classId: id } : v))).catch(() => movedNews());
+    if (moved) setNews(moved);
+    await refreshClasses();
+    setMoving(false);
   };
 
   useEffect(() => {
@@ -178,7 +213,7 @@ export default function WordShakeWorkbook() {
   const signOutHere = async () => {
     if (roomRef.current) await call("host:close");
     await signOut();
-    setAccount(null); setAccountNote(""); setClasses(null); setRoom(null); setIsNew(false);
+    setAccount(null); setAccountNote(""); setClasses(null); setRoom(null); setIsNew(false); setMyApps(null); setNews(null); keepNews(null);
     setPhase("home");
   };
 
@@ -641,8 +676,8 @@ export default function WordShakeWorkbook() {
       {/* ---------- CLASS LISTS ---------- */}
       {phase === "classes" && (
         <main style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: "18px 20px 40px" }}>
-          <ClassLists classes={classes} setClasses={setClasses} onCreated={id => setSettings(v => ({ ...v, classId: id }))} onDone={() => setPhase("setup")}
-            onAccountDeleted={async () => { roomRef.current = null; await signOutHere(); setAccountNote("Your WordShake account and all its classes have been deleted."); }} />
+          <ClassLists classes={classes} setClasses={setClasses} myApps={myApps} refresh={refreshClasses} picking={picking} onCreated={id => setSettings(v => ({ ...v, classId: id }))} onDone={() => { setPicking(false); setPhase("setup"); }}
+            onAccountDeleted={async () => { roomRef.current = null; await signOutHere(); setAccountNote(myApps ? "Your WordShake account has been deleted. Your class lists are still in My apps." : "Your WordShake account and all its classes have been deleted."); }} />
         </main>
       )}
 
@@ -680,6 +715,8 @@ export default function WordShakeWorkbook() {
                   {accountNote}
                 </div>
               )}
+              {account && moving && !room && <div role="status" style={{ color: T.mist, fontSize: 15.5 }}>Moving your classes into My apps…</div>}
+              {account && news && !room && <MovedNotice key={news.moved.length} news={news} onDone={() => { keepNews(null); setNews(null); refreshClasses(); }} />}
               {account && showGuide && (
                 <Guide name={(account.displayName || "").split(" ")[0]} isNew={isNew} classes={classes} onAddClass={() => setPhase("classes")} onClose={hideGuide} />
               )}
@@ -721,9 +758,12 @@ export default function WordShakeWorkbook() {
                   </div>
                   <div style={{ fontSize: 13.5, color: T.mist, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "center" }}>
                     Students tap their name from the class list. Anyone not on it can join as a guest.
-                    <button className="ws-btn" onClick={() => setPhase("classes")} style={{ ...link, fontSize: 13.5 }}>
-                      {classes && classes.length ? "Manage classes" : "Add a class list"}
+                    <button className="ws-btn" onClick={() => { setPicking(!!myApps && !myApps.canMake && !(classes || []).length); setPhase("classes"); }} style={{ ...link, fontSize: 13.5 }}>
+                      {classes && classes.length ? "Manage classes" : myApps && !myApps.canMake ? "Choose classes" : "Add a class list"}
                     </button>
+                    {myApps && myApps.canMake && myApps.choices.some(c => !c.on || !c.mine) && (
+                      <button className="ws-btn" onClick={() => { setPicking(true); setPhase("classes"); }} style={{ ...link, fontSize: 13.5 }}>Choose classes</button>
+                    )}
                   </div>
                 </div>
               ))}
