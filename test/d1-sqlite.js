@@ -1,11 +1,12 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 
 // A D1-shaped database on Node's built-in SQLite, for testing worker/store-d1.js without Cloudflare.
 // batch() runs in one transaction, as D1's does.
-export function d1Sqlite(migration = new URL("../migrations/0001_init.sql", import.meta.url)) {
+const DIR = new URL("../migrations/", import.meta.url);
+export function d1Sqlite() {
   const raw = new DatabaseSync(":memory:");
-  raw.exec(readFileSync(migration, "utf8"));
+  for (const f of readdirSync(DIR).filter(f => f.endsWith(".sql")).sort()) raw.exec(readFileSync(new URL(f, DIR), "utf8"));
   const stmt = (sql, args = []) => ({
     sql, args,
     bind: (...a) => stmt(sql, a),

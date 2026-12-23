@@ -9,8 +9,9 @@ import checkPage from "./check.html";
 import { doSql, migrate } from "./do-sql.js";
 import { COUNTS_SQL } from "../scripts/firestore-to-d1.js";
 import m0001 from "../migrations/0001_init.sql";
+import m0002 from "../migrations/0002_my_apps_classes.sql";
 
-const MIGRATIONS = [["0001_init.sql", m0001]];
+const MIGRATIONS = [["0001_init.sql", m0001], ["0002_my_apps_classes.sql", m0002]];
 
 /*
  * WordShake on Cloudflare.

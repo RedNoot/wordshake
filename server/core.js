@@ -147,7 +147,10 @@ export function buildServer({
   }));
 
   /* ---- class lists ---- */
-  const validClassId = id => /^[A-Za-z0-9]{1,40}$/.test(id);
+  const validClassId = id => /^[A-Za-z0-9_-]{1,40}$/.test(id);
+  // The class a teacher may open, and whose name its data is filed under (not theirs, for a class from My apps: worker/my-apps.js).
+  const classFor = store.classFor || getClass;
+  const own = (cls, teacher) => cls.ownerId || teacher.id;
 
   app.get("/api/classes", teacherRoute(async (req, res, teacher) => {
     res.json(await listClasses(teacher.id));
@@ -187,28 +190,29 @@ export function buildServer({
 
   /* ---- progress (teacher only): finished rounds for one class ---- */
   app.get("/api/classes/:id/games", teacherRoute(async (req, res, teacher) => {
-    const cls = validClassId(req.params.id) && await getClass(teacher.id, req.params.id);
+    const cls = validClassId(req.params.id) && await classFor(teacher.id, req.params.id);
     if (!cls) return res.status(404).json({ error: "class-not-found" });
-    const [games, summaries] = await Promise.all([listGames(teacher.id, cls.id), listSummaries(teacher.id, cls.id)]);
+    const [games, summaries] = await Promise.all([listGames(own(cls, teacher), cls.id), listSummaries(own(cls, teacher), cls.id)]);
     res.json({ class: cls, games, summaries, limit: GAMES_SHOWN });
   }));
 
   app.delete("/api/classes/:id/games/:gameId", teacherRoute(async (req, res, teacher) => {
-    if (!validClassId(req.params.id) || !validClassId(req.params.gameId)) return res.status(404).json({ error: "not-found" });
-    await deleteGame(teacher.id, req.params.id, req.params.gameId, { home: req.query.home === "1" });
+    const cls = validClassId(req.params.id) && validClassId(req.params.gameId) && await classFor(teacher.id, req.params.id);
+    if (!cls) return res.status(404).json({ error: "not-found" });
+    await deleteGame(own(cls, teacher), cls.id, req.params.gameId, { home: req.query.home === "1" });
     res.json({ ok: true });
   }));
 
   /* ---- the teacher's home game: one board for the class, played at home before a student's own boards ---- */
   app.get("/api/classes/:id/home-task", teacherRoute(async (req, res, teacher) => {
-    const cls = validClassId(req.params.id) && await getClass(teacher.id, req.params.id);
+    const cls = validClassId(req.params.id) && await classFor(teacher.id, req.params.id);
     if (!cls) return res.status(404).json({ error: "class-not-found" });
-    res.json({ task: cls.homeTask, results: cls.homeTask ? await homeTaskResults(teacher.id, cls.id, cls.homeTask.id) : {} });
+    res.json({ task: cls.homeTask, results: cls.homeTask ? await homeTaskResults(own(cls, teacher), cls.id, cls.homeTask.id) : {} });
   }));
 
   // A new board (everyone plays it, even those who finished the last one).
   app.put("/api/classes/:id/home-task", teacherRoute(async (req, res, teacher) => {
-    const cls = validClassId(req.params.id) && await getClass(teacher.id, req.params.id);
+    const cls = validClassId(req.params.id) && await classFor(teacher.id, req.params.id);
     if (!cls) return res.status(404).json({ error: "class-not-found" });
     // The board choices a student has at home, plus today's sound (Sounds-Write words only), which only the teacher sets.
     const board = homeRoundSettings(req.body), { phSound = null, phTicked = [], phBonus = false } = req.body || {};
@@ -216,20 +220,21 @@ export function buildServer({
     if (!settings) return res.status(400).json({ error: "invalid settings" });
     const game = await makeGame(settings);
     if (game.error) return res.status(400).json(game);
-    const out = await setHomeTask(teacher.id, cls.id, settings, game, Date.now());
+    const out = await setHomeTask(own(cls, teacher), cls.id, settings, game, Date.now());
     if (out.error) return res.status(404).json(out);
     res.json({ task: out.task, results: {} });
   }));
 
   app.delete("/api/classes/:id/home-task", teacherRoute(async (req, res, teacher) => {
-    if (!validClassId(req.params.id)) return res.status(404).json({ error: "class-not-found" });
-    await clearHomeTask(teacher.id, req.params.id, Date.now());
+    const cls = validClassId(req.params.id) && await classFor(teacher.id, req.params.id);
+    if (!cls) return res.status(404).json({ error: "class-not-found" });
+    await clearHomeTask(own(cls, teacher), cls.id, Date.now());
     res.json({ ok: true });
   }));
 
   /* ---- teacher awards: given by hand from the Progress page, shown in the student's trophy cabinet ---- */
   app.post("/api/classes/:id/students/:sid/awards", teacherRoute(async (req, res, teacher) => {
-    const cls = validClassId(req.params.id) && await getClass(teacher.id, req.params.id);
+    const cls = validClassId(req.params.id) && await classFor(teacher.id, req.params.id);
     if (!cls || !cls.students.some(s => s.id === req.params.sid)) return res.status(404).json({ error: "student-not-found" });
     const { preset, label } = req.body || {};
     let award;
@@ -242,17 +247,19 @@ export function buildServer({
       if (!p) return res.status(400).json({ error: "award-label" });
       award = { emoji: p.emoji, label: p.label };
     }
-    const out = await addAward(teacher.id, cls.id, req.params.sid, { id: randomBytes(6).toString("base64url"), ...award, at: Date.now() }, AWARDS_MAX);
+    const out = await addAward(own(cls, teacher), cls.id, req.params.sid, { id: randomBytes(6).toString("base64url"), ...award, at: Date.now() }, AWARDS_MAX);
     if (out.error) return res.status(400).json(out);
-    roomsApi.rewardsChanged(teacher.id, cls.id, req.params.sid);
+    roomsApi.rewardsChanged(own(cls, teacher), cls.id, req.params.sid);
     res.json(out);
   }));
 
   app.delete("/api/classes/:id/students/:sid/awards/:awardId", teacherRoute(async (req, res, teacher) => {
     const { id, sid, awardId } = req.params;
     if (![id, sid].every(validClassId) || !/^[A-Za-z0-9_-]{1,20}$/.test(awardId)) return res.status(404).json({ error: "not-found" });
-    await removeAward(teacher.id, id, sid, awardId);
-    roomsApi.rewardsChanged(teacher.id, id, sid);
+    const cls = await classFor(teacher.id, id);
+    if (!cls) return res.status(404).json({ error: "not-found" });
+    await removeAward(own(cls, teacher), id, sid, awardId);
+    roomsApi.rewardsChanged(own(cls, teacher), id, sid);
     res.json({ ok: true });
   }));
 
@@ -263,14 +270,14 @@ export function buildServer({
   const classStudent = async (teacher, req) => {
     const { id, sid } = req.params;
     if (![id, sid].every(validClassId)) return null;
-    const cls = await getClass(teacher.id, id);
+    const cls = await classFor(teacher.id, id);
     return cls && cls.students.some(s => s.id === sid) ? cls : null;
   };
 
   app.get("/api/classes/:id/signin", teacherRoute(async (req, res, teacher) => {
-    const cls = validClassId(req.params.id) && await getClass(teacher.id, req.params.id);
+    const cls = validClassId(req.params.id) && await classFor(teacher.id, req.params.id);
     if (!cls) return res.status(404).json({ error: "class-not-found" });
-    const [states, devices] = await Promise.all([listSignin(teacher.id, cls.id), listDevices(teacher.id, cls.id)]);
+    const [states, devices] = await Promise.all([listSignin(own(cls, teacher), cls.id), listDevices(own(cls, teacher), cls.id)]);
     const t = Date.now();
     res.json({
       code: cls.code,
@@ -289,7 +296,7 @@ export function buildServer({
   app.post("/api/classes/:id/students/:sid/pictures", teacherRoute(async (req, res, teacher) => {
     const cls = await classStudent(teacher, req);
     if (!cls) return res.status(404).json({ error: "student-not-found" });
-    const out = await resetPin(teacher.id, cls.id, req.params.sid, newPin());
+    const out = await resetPin(own(cls, teacher), cls.id, req.params.sid, newPin());
     if (out.error) return res.status(404).json(out);
     res.json(out);
   }));
@@ -297,7 +304,7 @@ export function buildServer({
   app.post("/api/classes/:id/students/:sid/unlock", teacherRoute(async (req, res, teacher) => {
     const cls = await classStudent(teacher, req);
     if (!cls) return res.status(404).json({ error: "student-not-found" });
-    await setSignin(teacher.id, cls.id, req.params.sid, { pinFails: 0, pinLockedUntil: 0 });
+    await setSignin(own(cls, teacher), cls.id, req.params.sid, { pinFails: 0, pinLockedUntil: 0 });
     res.json({ ok: true });
   }));
 
@@ -307,8 +314,8 @@ export function buildServer({
     if (!cls) return res.status(404).json({ error: "student-not-found" });
     const deviceId = req.params.deviceId || null;
     if (deviceId && !/^[0-9a-f]{64}$/.test(deviceId)) return res.status(404).json({ error: "not-found" });
-    await forgetDevices(teacher.id, cls.id, req.params.sid, deviceId);
-    roomsApi.signedOut(teacher.id, cls.id, req.params.sid, deviceId);
+    await forgetDevices(own(cls, teacher), cls.id, req.params.sid, deviceId);
+    roomsApi.signedOut(own(cls, teacher), cls.id, req.params.sid, deviceId);
     res.json({ ok: true });
   }));
 

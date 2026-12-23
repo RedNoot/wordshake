@@ -50,6 +50,11 @@ const studentOut = data => ({ ...pickSummary(data), ...pickWallet(data), awards:
 // A document-like view of a row's JSON, for code written against Firestore (wallet.js).
 const docOf = data => ({ exists: !!data, data: () => data || {}, get: k => (data ? data[k] : undefined) });
 
+// Classes that live in My apps are all filed under this owner (worker/shared-store.js), so their teachers share one set of stars.
+export const MY_APPS = "@myapps";
+// ...and their student rows by student id alone, so stars follow a child who changes class.
+const rowClass = (t, c) => (t === MY_APPS ? "*" : c);
+
 export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.now } = {}) {
   const q = (sql, ...args) => db.prepare(sql).bind(...args);
 
@@ -59,19 +64,25 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     const out = new Map();
     for (let i = 0; i < ids.length; i += 90) {
       const part = ids.slice(i, i + 90);
-      const { results } = await q(`SELECT id, data, ver FROM students WHERE teacher_id = ? AND class_id = ? AND id IN (${part.map(() => "?").join(",")})`, t, c, ...part).all();
+      const { results } = await q(`SELECT id, data, ver FROM students WHERE teacher_id = ? AND class_id = ? AND id IN (${part.map(() => "?").join(",")})`, t, rowClass(t, c), ...part).all();
       for (const r of results) out.set(r.id, { data: parse(r.data, {}), ver: r.ver });
     }
     return out;
   };
   // Checks a student row is still at the version read (-1: it didn't exist).
   const guardStudent = (t, c, id, ver) => q(
-    "INSERT INTO tx_guard (ok) SELECT 1 WHERE COALESCE((SELECT ver FROM students WHERE teacher_id = ? AND class_id = ? AND id = ?), -1) != ?", t, c, id, ver);
+    "INSERT INTO tx_guard (ok) SELECT 1 WHERE COALESCE((SELECT ver FROM students WHERE teacher_id = ? AND class_id = ? AND id = ?), -1) != ?", t, rowClass(t, c), id, ver);
   const guardClass = (t, c, ver) => q(
     "INSERT INTO tx_guard (ok) SELECT 1 WHERE COALESCE((SELECT ver FROM classes WHERE teacher_id = ? AND id = ?), -1) != ?", t, c, ver);
   const writeStudent = (t, c, id, data) => q(
     `INSERT INTO students (teacher_id, class_id, id, data, ver) VALUES (?, ?, ?, ?, 1)
-     ON CONFLICT (teacher_id, class_id, id) DO UPDATE SET data = excluded.data, ver = students.ver + 1`, t, c, id, JSON.stringify(data));
+     ON CONFLICT (teacher_id, class_id, id) DO UPDATE SET data = excluded.data, ver = students.ver + 1`, t, rowClass(t, c), id, JSON.stringify(data));
+  // Every student row of one class. A My apps class's are its current students'.
+  async function classRows(t, c) {
+    if (t === MY_APPS) { const cls = await getClass(t, c); return readStudents(t, c, cls ? cls.students.map(s => s.id) : []); }
+    const { results } = await q("SELECT id, data, ver FROM students WHERE teacher_id = ? AND class_id = ?", t, c).all();
+    return new Map(results.map(r => [r.id, { data: parse(r.data, {}), ver: r.ver }]));
+  }
 
   /*
    * A transaction over some of one class's students, like Firestore's: fn(tx) reads with tx.get(id) and writes
@@ -127,10 +138,11 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   const classOut = r => ({
     id: r.id, name: r.name, code: r.code || null, students: parse(r.students, []), coopBest: parse(r.coop_best, {}) || {},
     homePlay: r.home_play !== 0, homeTask: parse(r.home_task, null),
+    ...(r.teacher_id === MY_APPS ? { ownerId: MY_APPS, myApps: true, code: r.acct_code || null, syncedAt: r.synced_at || 0 } : {}),
   });
 
   async function listClasses(teacherId) {
-    const { results } = await q("SELECT * FROM classes WHERE teacher_id = ?", teacherId).all();
+    const { results } = await q("SELECT * FROM classes WHERE teacher_id = ? AND moved_to IS NULL", teacherId).all();
     const out = [];
     for (const r of results) {
       const cls = classOut(r);
@@ -143,12 +155,12 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   }
 
   async function getClass(teacherId, classId) {
-    const r = await q("SELECT * FROM classes WHERE teacher_id = ? AND id = ?", teacherId, classId).first();
+    const r = await q("SELECT * FROM classes WHERE teacher_id = ? AND id = ? AND moved_to IS NULL", teacherId, classId).first();
     return r ? classOut(r) : null;
   }
 
   async function countClasses(teacherId) {
-    return (await q("SELECT COUNT(*) AS n FROM classes WHERE teacher_id = ?", teacherId).first()).n;
+    return (await q("SELECT COUNT(*) AS n FROM classes WHERE teacher_id = ? AND moved_to IS NULL", teacherId).first()).n;
   }
 
   // Writes a class and its code (the unique index keeps two classes from sharing one). Returns the class, or { error }.
@@ -184,10 +196,23 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   const createClass = (teacherId, cls) => writeWithCode(teacherId, newDocId(), cls, true);
   const updateClass = (teacherId, classId, cls) => writeWithCode(teacherId, classId, cls, false);
 
+  /*
+   * The class a teacher may open: one of their own older WordShake classes, or a My apps class My apps says is theirs
+   * (class_access). Every teacher route comes through here: knowing a class's id opens nothing.
+   */
+  async function classFor(teacherId, classId) {
+    const own = await getClass(teacherId, classId);
+    if (own || teacherId === MY_APPS) return own;
+    const ok = await q("SELECT * FROM class_access WHERE teacher_id = ? AND class_id = ? AND hidden = 0", teacherId, classId).first();
+    const cls = ok && await getClass(MY_APPS, classId);
+    return cls ? { ...cls, boss: !!ok.boss } : null;
+  }
+
   // A class and everything in it: rounds, students' rows, the home game and every signed-in device.
   const deleteClassStmts = (teacherId, classId) => [
     q("DELETE FROM student_passes WHERE teacher_id = ? AND class_id = ?", teacherId, classId),
     q("DELETE FROM games WHERE teacher_id = ? AND class_id = ?", teacherId, classId),
+    // (A My apps class's children keep their stars: they may be in another class. My apps' deletions list removes them.)
     q("DELETE FROM students WHERE teacher_id = ? AND class_id = ?", teacherId, classId),
     q("DELETE FROM home_tasks WHERE teacher_id = ? AND class_id = ?", teacherId, classId),
     q("DELETE FROM classes WHERE teacher_id = ? AND id = ?", teacherId, classId),
@@ -201,14 +226,37 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     if (meta && t - Number(meta.value) < TIDY_EVERY_MS) return [];
     await q("INSERT INTO meta (key, value) VALUES ('classTidy', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", String(t)).run();
     await q("UPDATE classes SET active_at = ? WHERE active_at IS NULL", t).run();
-    const { results } = await q("SELECT teacher_id, id FROM classes WHERE active_at < ?", t - INACTIVE_MS).all();
+    const { results } = await q("SELECT teacher_id, id FROM classes WHERE active_at < ? AND moved_to IS NULL", t - INACTIVE_MS).all();
     const gone = [];
-    for (const r of results) { await deleteClass(r.teacher_id, r.id); gone.push({ teacherId: r.teacher_id, classId: r.id }); }
+    for (const r of results) { await (r.teacher_id === MY_APPS ? clearClass(r.id, t) : deleteClass(r.teacher_id, r.id)); gone.push({ teacherId: r.teacher_id, classId: r.id }); }
     return gone;
+  }
+  /*
+   * WordShake's own data for a My apps class: games, home game, signed-in devices, and its students' stars (unless a
+   * student is in another class here too). The class itself stays in My apps, so its students are read again on next use.
+   * keepList: the teacher cleared the stars by hand and is still using the class.
+   */
+  async function clearClass(classId, t, { keepList = false } = {}) {
+    const cls = await getClass(MY_APPS, classId);
+    if (!cls) return;
+    const { results } = await q("SELECT students FROM classes WHERE teacher_id = ? AND id != ?", MY_APPS, classId).all();
+    const elsewhere = new Set(results.flatMap(r => parse(r.students, []).map(s => s.id)));
+    const ids = cls.students.map(s => s.id).filter(id => !elsewhere.has(id));
+    const rows = keepList ? await readStudents(MY_APPS, classId, ids) : new Map();
+    await db.batch([
+      q("DELETE FROM games WHERE teacher_id = ? AND class_id = ?", MY_APPS, classId),
+      q("DELETE FROM home_tasks WHERE teacher_id = ? AND class_id = ?", MY_APPS, classId),
+      ...(keepList ? [] : [q("DELETE FROM student_passes WHERE teacher_id = ? AND class_id = ?", MY_APPS, classId)]),
+      ...ids.map(id => (rows.has(id) ? writeStudent(MY_APPS, classId, id, Object.fromEntries(Object.entries(signinOut(rows.get(id).data)).filter(([, v]) => v != null)))
+        : q("DELETE FROM students WHERE teacher_id = ? AND class_id = '*' AND id = ?", MY_APPS, id))),
+      keepList
+        ? q("UPDATE classes SET coop_best = NULL, home_task = NULL, active_at = ?, ver = ver + 1 WHERE teacher_id = ? AND id = ?", t, MY_APPS, classId)
+        : q("UPDATE classes SET coop_best = NULL, home_task = NULL, students = '[]', synced_at = NULL, active_at = ?, ver = ver + 1 WHERE teacher_id = ? AND id = ?", t, MY_APPS, classId),
+    ]);
   }
   async function removeInactiveOf(teacherId, t) {
     await q("UPDATE classes SET active_at = ? WHERE teacher_id = ? AND active_at IS NULL", t, teacherId).run();
-    const { results } = await q("SELECT id FROM classes WHERE teacher_id = ? AND active_at < ?", teacherId, t - INACTIVE_MS).all();
+    const { results } = await q("SELECT id FROM classes WHERE teacher_id = ? AND active_at < ? AND moved_to IS NULL", teacherId, t - INACTIVE_MS).all();
     for (const r of results) await deleteClass(teacherId, r.id);
     return results.map(r => ({ teacherId, classId: r.id }));
   }
@@ -219,6 +267,8 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     for (const r of results) await deleteClass(teacherId, r.id);
     await db.batch([
       q("DELETE FROM live_rooms WHERE teacher_id = ?", teacherId),
+      q("DELETE FROM class_access WHERE teacher_id = ?", teacherId),
+      q("DELETE FROM id_map WHERE old_teacher = ?", teacherId),
       q("DELETE FROM teachers WHERE id = ?", teacherId),
     ]);
     await deleteSignIn(teacherId);
@@ -234,15 +284,16 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   const hashPass = async pass => [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pass)))]
     .map(b => b.toString(16).padStart(2, "0")).join("");
 
-  async function createPass({ teacherId, classId, studentId }, device, t) {
+  // expiresAt: a sign-in from the My apps locker, on a device other students use too.
+  async function createPass({ teacherId, classId, studentId }, device, t, expiresAt = null) {
     const pass = randomBytes(24).toString("base64url");
     const { results } = await q("SELECT hash FROM student_passes WHERE teacher_id = ? AND class_id = ? AND student_id = ? ORDER BY last_used_at ASC",
       teacherId, classId, studentId).all();
     const old = results.slice(0, Math.max(0, results.length - DEVICES_MAX + 1));
     await db.batch([
       ...old.map(r => q("DELETE FROM student_passes WHERE hash = ?", r.hash)),
-      q("INSERT INTO student_passes (hash, teacher_id, class_id, student_id, device, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        await hashPass(pass), teacherId, classId, studentId, device ?? null, t, t),
+      q("INSERT INTO student_passes (hash, teacher_id, class_id, student_id, device, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        await hashPass(pass), teacherId, classId, studentId, device ?? null, t, t, expiresAt),
     ]);
     return pass;
   }
@@ -251,7 +302,16 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     if (typeof pass !== "string" || pass.length < 20 || pass.length > 64) return null;
     const hash = await hashPass(pass);
     const r = await q("SELECT * FROM student_passes WHERE hash = ?", hash).first();
-    if (!r) return null;
+    if (!r || (r.expires_at && r.expires_at <= t)) return null;
+    if (r.teacher_id === MY_APPS) {
+      // Moved to another class since: the device stays signed in, in the class they're in now. Not on any list: signed out for now.
+      const { results } = await q("SELECT id FROM classes WHERE teacher_id = ? AND instr(students, ?) > 0", MY_APPS, `"id":"${r.student_id}"`).all();
+      if (!results.length) return null;
+      if (!results.some(c => c.id === r.class_id)) {
+        r.class_id = results[0].id;
+        await q("UPDATE student_passes SET class_id = ? WHERE hash = ?", r.class_id, hash).run();
+      }
+    }
     if (t - (r.last_used_at || 0) > TOUCH_MS) q("UPDATE student_passes SET last_used_at = ? WHERE hash = ?", t, hash).run().catch(() => {});
     return { teacherId: r.teacher_id, classId: r.class_id, studentId: r.student_id };
   }
@@ -287,8 +347,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   }
 
   async function listSignin(teacherId, classId) {
-    const { results } = await q("SELECT id, data FROM students WHERE teacher_id = ? AND class_id = ?", teacherId, classId).all();
-    return Object.fromEntries(results.map(r => [r.id, signinOut(parse(r.data, {}))]));
+    return Object.fromEntries([...await classRows(teacherId, classId)].map(([id, r]) => [id, signinOut(r.data)]));
   }
 
   async function resetPin(teacherId, classId, studentId, pin) {
@@ -313,12 +372,21 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   }
 
   /* ---- progress and rewards ---- */
+  // A round that was still to be saved when its class moved to My apps: saved under the new ids, answered with the old ones.
+  async function saveMovedRound(teacherId, classId, to, gameId, record, endedAt, home) {
+    const { results } = await q("SELECT old_id, new_id FROM id_map WHERE old_teacher = ? AND old_class = ?", teacherId, classId).all();
+    const swap = (o, pairs) => Object.fromEntries(pairs.filter(([a]) => o && o[a]).map(([a, b]) => [b, o[a]]));
+    const there = results.map(r => [r.old_id, r.new_id]), back = results.map(r => [r.new_id, r.old_id]);
+    const out = await saveRound(MY_APPS, to, gameId, { ...record, players: swap(record.players, there) }, endedAt, { home });
+    return out.status === "saved" ? { ...out, earned: swap(out.earned, back), summaries: swap(out.summaries, back) } : out;
+  }
   // Saves one finished round and folds it into every player's summary, all or nothing (see store.js saveRound).
   async function saveRound(teacherId, classId, gameId, record, endedAt, { home = false } = {}) {
     const sids = Object.keys(record.players);
     for (let i = 0; i < TRIES; i++) {
-      const cls = await q("SELECT coop_best, ver FROM classes WHERE teacher_id = ? AND id = ?", teacherId, classId).first();
+      const cls = await q("SELECT coop_best, ver, moved_to FROM classes WHERE teacher_id = ? AND id = ?", teacherId, classId).first();
       if (!cls) return { status: "no-class" };
+      if (cls.moved_to) return saveMovedRound(teacherId, classId, cls.moved_to, gameId, record, endedAt, home);
       if (await q("SELECT 1 AS x FROM games WHERE teacher_id = ? AND class_id = ? AND home = ? AND id = ?", teacherId, classId, home ? 1 : 0, gameId).first()) {
         return { status: "already-saved" };
       }
@@ -364,7 +432,10 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     const rows = await readStudents(teacherId, classId, [studentId]);
     const row = rows.get(studentId);
     if (row && row.data.bankBuilt) return row.data.bank || {};
-    const { results } = await q("SELECT ended_at, record FROM games WHERE teacher_id = ? AND class_id = ? AND home = 0", teacherId, classId).all();
+    // (A My apps student's rounds can be in more than one class.)
+    const { results } = teacherId === MY_APPS
+      ? await q("SELECT ended_at, record FROM games WHERE teacher_id = ? AND home = 0 AND instr(record, ?) > 0", teacherId, `"${studentId}"`).all()
+      : await q("SELECT ended_at, record FROM games WHERE teacher_id = ? AND class_id = ? AND home = 0", teacherId, classId).all();
     const history = results.map(r => {
       const rec = parse(r.record, {}), p = rec.players && rec.players[studentId];
       return p ? { endedAt: r.ended_at ?? null, players: { [studentId]: { words: p.words || [] } } } : null;
@@ -379,8 +450,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   }
 
   async function listSummaries(teacherId, classId) {
-    const { results } = await q("SELECT id, data FROM students WHERE teacher_id = ? AND class_id = ?", teacherId, classId).all();
-    return Object.fromEntries(results.map(r => [r.id, studentOut(parse(r.data, {}))]));
+    return Object.fromEntries([...await classRows(teacherId, classId)].map(([id, r]) => [id, studentOut(r.data)]));
   }
 
   // The shop: wallet.js decides, as it does on Firestore.
@@ -450,8 +520,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   }
 
   async function homeTaskResults(teacherId, classId, taskId) {
-    const { results } = await q("SELECT id, data FROM students WHERE teacher_id = ? AND class_id = ?", teacherId, classId).all();
-    return Object.fromEntries(results.map(r => [r.id, (parse(r.data, {}).homeTasks || {})[taskId]]).filter(([, r]) => r));
+    return Object.fromEntries([...await classRows(teacherId, classId)].map(([id, r]) => [id, (r.data.homeTasks || {})[taskId]]).filter(([, r]) => r));
   }
 
   /* ---- live rooms: one per teacher, kept so a restart of the room server doesn't close a lesson ---- */
@@ -463,6 +532,12 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     },
     async byTeacher(teacherId) {
       const r = await q("SELECT data FROM live_rooms WHERE teacher_id = ?", teacherId).first();
+      return r ? JSON.parse(r.data) : null;
+    },
+    // The newest kept lesson of one class, whoever is hosting it.
+    async byClass(ownerId, classId) {
+      const r = await q(`SELECT data FROM live_rooms WHERE json_extract(data, '$.classId') = ?
+        AND COALESCE(json_extract(data, '$.ownerId'), json_extract(data, '$.teacherId')) = ? ORDER BY created_at DESC LIMIT 1`, classId, ownerId).first();
       return r ? JSON.parse(r.data) : null;
     },
     async byCode(code) {
@@ -478,7 +553,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   };
 
   return {
-    storeReady: true, GAMES_SHOWN, INACTIVE_MS,
+    storeReady: true, GAMES_SHOWN, INACTIVE_MS, classFor, clearClass,
     loadTeacher, saveSettings, listClasses, getClass, countClasses, createClass, updateClass, deleteClass,
     removeInactiveClasses, removeInactiveOf, deleteTeacher, classByCode,
     createPass, passOwner, forgetPass, listDevices, forgetDevices, getSignin, setSignin, listSignin, resetPin,
