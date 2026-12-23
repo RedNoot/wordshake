@@ -172,6 +172,10 @@ export function Progress({ classes, onDone }) {
       setError("Progress didn't load. Check your connection and try again.");
     }
   };
+  // The class list can arrive after this page opens, and a class can leave it while it's open.
+  useEffect(() => {
+    if (classes && classes.length && !classes.some(c => c.id === classId)) setClassId(classes[0].id);
+  }, [classes, classId]);
   useEffect(() => { if (classId) load(classId); }, [classId]); // eslint-disable-line
 
   // Everyone who is on the list now, plus anyone with saved rounds who has since been removed.
@@ -266,9 +270,9 @@ Type CLEAR to go ahead.`);
           <h1 className="ws-display" style={{ margin: 0, fontSize: 34 }}>Progress{data && <span style={{ color: T.mist, fontWeight: 500, fontSize: 20 }}> · {data.class.name}</span>}</h1>
           <button className="ws-btn" onClick={onDone} style={btn}>← Back</button>
         </div>
-        <div style={{ fontSize: 14, color: T.mist }}>🔒 {cls && cls.myApps ? "Only this class's teachers can see this." : "Only you can see this."} It shows student names and scores, so check it isn't on the projector.</div>
+        <div style={{ fontSize: 14, color: T.mist }}>🔒 {!cls ? "" : cls.myApps ? "Only this class's teachers can see this. " : "Only you can see this. "}It shows student names and scores, so check it isn't on the projector.</div>
 
-        {!classes || !classes.length ? (
+        {!classes ? <div style={{ color: T.mist }}>Loading…</div> : !classes.length ? (
           <div style={card}>Progress is saved for games played with a class list. Add a class in <b>My classes</b>, open a room with it, and each finished round will appear here.</div>
         ) : (
           <>
