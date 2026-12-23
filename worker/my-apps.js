@@ -59,6 +59,7 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
   const getMeta = async key => { const r = await q("SELECT value FROM meta WHERE key = ?", key).first(); return r ? r.value : null; };
   const putMeta = (key, value) => q("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, String(value));
   const json = JSON.stringify;
+  const batch = list => (list.length ? db.batch(list) : null);
 
   // What went wrong at My apps, as { status, error }.
   function trouble(e) {
@@ -113,22 +114,23 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
 
   /* ---- which classes a teacher may open ---- */
   async function readList(teacher, token) {
-    const r = await acct().classes(token), t = now(), admin = !!(r.school && r.school.role === "admin");
+    const r = await acct().classes(token), t = now(), admin = !!(r.school && r.school.role === "admin"), paid = r.school && r.school.plan === "school";
     for (const c of r.classes) await keepClass(c.id, { name: c.name, code: c.code });
     await db.batch([
       q("UPDATE class_access SET seen_at = NULL WHERE teacher_id = ?", teacher.id),
-      ...r.classes.map(c => q(`INSERT INTO class_access (teacher_id, class_id, mine, boss, shared, can_delete, plan, owner_name, levels, size, seen_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (teacher_id, class_id) DO UPDATE SET mine = excluded.mine, boss = excluded.boss,
+      ...r.classes.map(c => q(`INSERT INTO class_access (teacher_id, class_id, mine, boss, shared, can_delete, plan, owner_name, levels, size, hidden, seen_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (teacher_id, class_id) DO UPDATE SET mine = excluded.mine, boss = excluded.boss,
         shared = excluded.shared, can_delete = excluded.can_delete, plan = excluded.plan, owner_name = excluded.owner_name, levels = excluded.levels,
         size = excluded.size, seen_at = excluded.seen_at`,
       teacher.id, c.id, +!!c.mine, +(c.owner_id === teacher.id || (admin && !!c.school_id)), +!!c.shared, +!!c.can_delete, c.plan || null, c.owner || null,
-      json(c.levels || []), c.students || 0, t)),
+      json(c.levels || []), c.students || 0, +(!!paid && !c.mine), t)),   // a school's other classes wait to be chosen
       putMeta(`list:${teacher.id}`, json({ at: t, canMake: r.can_make !== false, school: r.school ? { name: r.school.name, paid: r.school.plan === "school", role: r.school.role } : null })),
     ]);
     // Students' names and pictures, for classes that have none here yet or haven't been read today. The teacher's own
     // first, and only so many at once (a super admin can see a whole school): the rest are read when they're opened.
     const old = [];
-    for (const c of [...r.classes].sort((a, b) => !!b.mine - !!a.mine)) {
+    const off = new Set((await all("SELECT class_id FROM class_access WHERE teacher_id = ? AND hidden = 1", teacher.id)).map(a => a.class_id));
+    for (const c of [...r.classes].filter(c => !off.has(c.id)).sort((a, b) => !!b.mine - !!a.mine)) {
       const cls = await store.getClass(MY_APPS, c.id);
       if (cls && t - (cls.syncedAt || 0) > CHECK_AGAIN_MS / 2) old.push(c.id);
     }
@@ -137,8 +139,8 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
     }
   }
   const listState = async teacher => parse(await getMeta(`list:${teacher.id}`), null);
-  async function myClasses(teacher, hidden = false) {
-    const rows = await all("SELECT * FROM class_access WHERE teacher_id = ? AND hidden = ? AND seen_at > ?", teacher.id, hidden ? 1 : 0, now() - store.ACCESS_MS);
+  async function myClasses(teacher) {
+    const rows = await all("SELECT * FROM class_access WHERE teacher_id = ? AND hidden = 0 AND seen_at > ?", teacher.id, now() - store.ACCESS_MS);
     const out = [];
     for (const a of rows) {
       const cls = await store.getClass(MY_APPS, a.class_id);
@@ -151,9 +153,14 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
     }
     return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
-  async function hideClass(teacher, classId, hidden) {
-    await q("UPDATE class_access SET hidden = ? WHERE teacher_id = ? AND class_id = ?", hidden ? 1 : 0, teacher.id, classId).run();
+  // Every class this teacher could play WordShake with, for the dice picker. on: it's on their WordShake list.
+  async function choices(teacher) {
+    const rows = await all(`SELECT a.*, c.name FROM class_access a JOIN classes c ON c.teacher_id = ? AND c.id = a.class_id
+      WHERE a.teacher_id = ? AND a.seen_at > ?`, MY_APPS, teacher.id, now() - store.ACCESS_MS);
+    return rows.map(a => ({ id: a.class_id, name: a.name, size: a.size || 0, mine: !!a.mine, owner: a.owner_name, shared: !!a.shared, levels: parse(a.levels, []), on: !a.hidden }))
+      .sort((a, b) => b.mine - a.mine || a.name.localeCompare(b.name, undefined, { numeric: true }));
   }
+  const hideClass = (teacher, classId) => q("UPDATE class_access SET hidden = 1 WHERE teacher_id = ? AND class_id = ?", teacher.id, classId).run();
 
   // For host:open. A fresh list if My apps answers quickly; otherwise the copy.
   const moving = new Set();
@@ -242,6 +249,7 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
       if (x) there.set(id, parse(x.data, {}));
     }
     const students = parse(cls.students, []).filter(s => map[s.id]).map(s => ({ id: map[s.id], name: newName.get(map[s.id]) || s.name, ...(validPin(s.pin) ? { pin: s.pin } : {}) }));
+    const was = new Map(parse(cls.students, []).map(s => [map[s.id], s.name]));
     const settings = parse((await q("SELECT settings FROM teachers WHERE id = ?", T).first() || {}).settings, null);
     const reId = players => Object.fromEntries(Object.entries(players || {}).filter(([id]) => map[id]).map(([id, p]) => [map[id], p]));
     await db.batch([
@@ -270,7 +278,7 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
     ]);
     rooms().classMoved({ ownerId: T, classId }, { ownerId: MY_APPS, classId: to }, map);
     if (!r.binned) await refresh(to, token).catch(() => {});
-    return { from: classId, id: to, name: cls.name, code: r.code, oldCode: r.code_changed ? cls.code : null, clashes: r.clashes || [], students: students.length };
+    return { from: classId, id: to, name: cls.name, code: r.code, oldCode: r.code_changed ? cls.code : null, clashes: (r.clashes || []).map(c => ({ ...c, was: was.get(c.id) || c.name })), students: students.length };
   }
 
   /* ---- My apps' joined and deleted students and classes ---- */
@@ -480,8 +488,8 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
       } catch (e) { up = false; if (!(e instanceof AccountsError)) console.error("My apps didn't answer:", e && e.message); }
       const s = await listState(teacher), stale = !s || now() - s.at > CHECK_AGAIN_MS;
       res.json({
-        linked: true, up, renew: up && !token && stale, canMake: s ? s.canMake : true, school: s ? s.school : null,
-        toMove: (await oldClasses(teacher.id)).length, hidden: (await myClasses(teacher, true)).map(c => ({ id: c.id, name: c.name })),
+        linked: true, up, ready: !!token && up, renew: up && !token && stale, canMake: s ? s.canMake : true, school: s ? s.school : null,
+        toMove: (await oldClasses(teacher.id)).length, choices: await choices(teacher),
       });
     }));
     app.post("/api/my-apps/move", editRoute(async (req, res, teacher, token) => { res.json(await moveOne(teacher, token)); }));
@@ -549,7 +557,7 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
       const id = req.params.id, cls = await myClass(teacher, id);
       if (!cls) return missing(res);
       const a = await q("SELECT shared, can_delete FROM class_access WHERE teacher_id = ? AND class_id = ?", teacher.id, id).first();
-      const hide = async () => { await hideClass(teacher, id, true); return res.json({ ok: true, hidden: true }); };
+      const hide = async () => { await hideClass(teacher, id); return res.json({ ok: true, hidden: true }); };
       if (a.shared || !a.can_delete) return hide();
       const token = await tokenOf(teacher);
       if (!token) return res.status(409).json({ error: "my-apps-sign-in" });
@@ -559,9 +567,13 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
       await rooms().classDeleted(MY_APPS, id);
       res.json({ ok: true, binned: true });
     }));
-    app.post("/api/my-apps/classes/:id/show", teacherRoute(async (req, res, teacher) => {
-      if (!validId(req.params.id)) return missing(res);
-      await hideClass(teacher, req.params.id, false);
+    // The dice picker: exactly these classes are on this teacher's WordShake list. Stars stay with a class that's off it.
+    app.put("/api/my-apps/chosen", teacherRoute(async (req, res, teacher) => {
+      const on = new Set(req.body && Array.isArray(req.body.ids) ? req.body.ids.filter(validId) : []), token = await tokenOf(teacher);
+      const list = await choices(teacher), added = list.filter(c => on.has(c.id) && !c.on);
+      await batch([...added.map(c => [c.id, 0]), ...list.filter(c => !on.has(c.id) && c.on).map(c => [c.id, 1])]
+        .map(([id, hidden]) => q("UPDATE class_access SET hidden = ? WHERE teacher_id = ? AND class_id = ?", hidden, teacher.id, id)));
+      for (let i = 0; i < Math.min(added.length, LISTS_AT_ONCE); i += 6) await Promise.all(added.slice(i, i + 6).map(c => refresh(c.id, token).catch(() => {})));
       res.json({ ok: true });
     }));
     // Every star, game and word jar in the class, for every teacher who shares it: the class's owner or a super admin only.

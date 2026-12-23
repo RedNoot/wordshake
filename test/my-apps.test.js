@@ -25,7 +25,7 @@ function pretendMyApps() {
     reserveCodes: async codes => { m.held.push(...codes); return { held: codes.length, taken: [] }; },
     classes: async token => {
       const t = T(token);
-      return { classes: [...m.classes.values()].filter(c => !c.binned && c.teachers.includes(t)).map(c => ({ id: c.id, name: c.name, code: c.code, students: c.students.length, mine: true, owner_id: c.teachers[0], shared: !!c.shared, can_delete: c.teachers[0] === t && !c.shared, plan: c.shared ? "school" : "free", levels: [3] })), school: null, can_make: true };
+      return { classes: [...m.classes.values()].filter(c => !c.binned && c.teachers.includes(t)).map(c => ({ id: c.id, name: c.name, code: c.code, students: c.students.length, mine: c.teachers[0] === t || !c.school, school_id: c.school ? "S" : null, owner: c.teachers[0], owner_id: c.teachers[0], shared: !!c.shared, can_delete: c.teachers[0] === t && !c.shared, plan: c.shared ? "school" : "free", levels: [3] })), school: m.school ? { id: "S", name: "School", role: "teacher", plan: "school" } : null, can_make: !m.school };
     },
     roster: async (token, cid) => ({ students: here(token, cid).students.map(s => ({ id: s.id, name: s.name, pictures: s.pin, learning: s.shown < 3, locked_until: null })) }),
     join: async code => { const c = byCode(code); return { class: { id: c.id, name: c.name }, pictures: true, students: c.students.map(s => ({ id: s.id, name: s.name })) }; },
@@ -213,9 +213,10 @@ test("remove: the bin when it's only here, off my own list when other apps use i
   assert.deepEqual((await b.call("DELETE", "/api/my-apps/classes/sh1")).body, { ok: true, hidden: true });
   assert.equal((await b.call("GET", "/api/classes")).body.length, 0);
   await b.call("GET", "/api/my-apps");
-  assert.deepEqual((await b.call("GET", "/api/my-apps")).body.hidden, [{ id: "sh1", name: "Rose" }], "it stays off after the list is read again");
+  assert.deepEqual((await b.call("GET", "/api/my-apps")).body.choices.map(c => [c.id, c.on]), [["sh1", false]], "it stays off after the list is read again");
   assert.equal((await a.call("GET", "/api/classes")).body.length, 1);
-  await b.call("POST", "/api/my-apps/classes/sh1/show");
+  await b.call("PUT", "/api/my-apps/chosen", { ids: ["sh1", "not-mine"] });
+  assert.equal((await b.call("GET", "/api/classes")).body[0].students.length, 1);
   assert.ok(await stars(w, "sh1", "k1") > 0);
   assert.equal((await b.call("POST", "/api/my-apps/classes/sh1/clear")).status, 403);
   assert.equal((await a.call("POST", "/api/my-apps/classes/sh1/clear")).status, 200);
@@ -224,6 +225,19 @@ test("remove: the bin when it's only here, off my own list when other apps use i
   const mine = (await a.call("POST", "/api/my-apps/classes", { name: "Mine" })).body.class.id;
   assert.deepEqual((await a.call("DELETE", `/api/my-apps/classes/${mine}`)).body, { ok: true, binned: true });
   assert.ok(w.my.classes.get(mine).binned);
+});
+
+test("a paid school: a teacher's own classes are on their list, and the others wait in the picker", async t => {
+  const w = await world(t);
+  w.my.school = true;
+  for (const [id, own] of [["p1", "T1"], ["p2", "T9"]]) w.my.classes.set(id, { id, name: id, code: `${id}KANGA`.toUpperCase(), teachers: [own, "T1"], school: true, shared: true, students: [{ id: `k${id}`, name: "Kit", pin: P1, shown: 3 }] });
+  const a = await w.signIn("T1"), look = (await a.call("GET", "/api/my-apps")).body;
+  assert.deepEqual([look.canMake, look.school.paid, look.choices.map(c => [c.id, c.mine, c.on])], [false, true, [["p1", true, true], ["p2", false, false]]]);
+  assert.deepEqual((await a.call("GET", "/api/classes")).body.map(c => c.id), ["p1"]);
+  assert.equal((await a.call("GET", "/api/classes/p2/games")).status, 404);
+  await a.call("PUT", "/api/my-apps/chosen", { ids: ["p2"] });
+  await a.call("GET", "/api/my-apps");
+  assert.deepEqual((await a.call("GET", "/api/classes")).body.map(c => [c.id, c.students.length]), [["p2", 1]], "their choice stands after the list is read again");
 });
 
 test("a child missing from a list keeps their stars, and they follow them to another class", async t => {
