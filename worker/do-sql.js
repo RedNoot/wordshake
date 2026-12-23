@@ -29,6 +29,11 @@ export function doSql(storage) {
   };
 }
 
+// A migration file's statements: each ends with ";" at the end of a line. Comments go first, on their own line or after
+// a statement (so a file must not have "--" inside a string).
+export const statements = text => text.split(/\r?\n/).map(l => l.replace(/--.*$/, "").trimEnd()).join("\n")
+  .split(/;[ \t]*(?:\n|$)/).map(s => s.trim()).filter(Boolean);
+
 // Applies migrations/*.sql once each, in order, remembering which ran in _migrations.
 export function migrate(storage, migrations) {
   const sql = storage.sql;
@@ -37,9 +42,7 @@ export function migrate(storage, migrations) {
   for (const [name, text] of migrations) {
     if (done.has(name)) continue;
     storage.transactionSync(() => {
-      // Statements end with ";" at the end of a line; comments and blank lines are skipped.
-      const body = text.split("\n").filter(l => !l.trim().startsWith("--")).join("\n");
-      for (const part of body.split(/;\s*\n/).map(s => s.trim()).filter(Boolean)) sql.exec(part.replace(/;\s*$/, ""));
+      for (const part of statements(text)) sql.exec(part);
       sql.exec("INSERT INTO _migrations (name, at) VALUES (?, ?)", name, Date.now());
     });
   }

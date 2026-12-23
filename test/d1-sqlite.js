@@ -1,12 +1,19 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
+import { statements } from "../worker/do-sql.js";
 
 // A D1-shaped database on Node's built-in SQLite, for testing worker/store-d1.js without Cloudflare.
 // batch() runs in one transaction, as D1's does.
 const DIR = new URL("../migrations/", import.meta.url);
 export function d1Sqlite() {
   const raw = new DatabaseSync(":memory:");
-  for (const f of readdirSync(DIR).filter(f => f.endsWith(".sql")).sort()) raw.exec(readFileSync(new URL(f, DIR), "utf8"));
+  for (const f of readdirSync(DIR).filter(f => f.endsWith(".sql")).sort()) {
+    // Split the way the live server does it, and one at a time: Cloudflare refuses a piece with no statement in it.
+    for (const part of statements(readFileSync(new URL(f, DIR), "utf8"))) {
+      if (!/^(CREATE|ALTER|INSERT|UPDATE|DELETE|DROP)\b/i.test(part)) throw new Error(`${f}: not a statement: ${part.slice(0, 60)}`);
+      raw.prepare(part).run();
+    }
+  }
   const stmt = (sql, args = []) => ({
     sql, args,
     bind: (...a) => stmt(sql, a),
