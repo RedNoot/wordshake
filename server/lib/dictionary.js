@@ -1,6 +1,4 @@
-import { readFile } from "fs/promises";
-import path from "path";
-import { fileURLToPath } from "url";
+import { readData } from "#data";
 import { BLOCKLIST } from "./blocklist.js";
 
 /* ---------- built-in starter list (offline fallback ~1,400 words) ---------- */
@@ -12,13 +10,13 @@ about above actor added agent alarm alien alike alive alley allow alone along al
 
 /* ---------- classroom dictionary: the full ENABLE list, kept in the repo (server/data/enable1.txt) so the server
    never depends on a download at start-up. The built-in starter list is only a last resort if that file is missing. ---------- */
-const DICT_FILE = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "data", "enable1.txt");
+const DICT_FILE = "enable1.txt";
 let cache = null;
 
 export async function loadDictionary() {
   if (cache) return cache;
   try {
-    const txt = await readFile(DICT_FILE, "utf8");
+    const txt = readData(DICT_FILE);
     const words = txt.split("\n").map(x => x.trim()).filter(x => x.length >= 2 && /^[a-z]+$/.test(x) && !BLOCKLIST.has(x));
     if (words.length < 50000) throw new Error(`only ${words.length} words`);
     cache = { status: "full", words };
