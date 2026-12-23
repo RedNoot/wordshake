@@ -2,6 +2,8 @@
 
 _Updated 2026-12-23. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
 
+**Next (planned 2026-12-23, not built):** one class list shared with My apps. The plan and mockup are in the accounts repo: `docs/wordshake-connection.md`.
+
 ## Live
 - **DevNotes kit LIVE (2026-12-22):** pages load `https://devnotes.robmakes.app/kit/devnotes.js` (Rob's Ctrl+Alt+N / two-finger-hold dev notes, `D:\GodotDevNotes\web`). Live as Render b993a30.
 - **Hosted on Cloudflare since 2026-12-23: https://wordshake.robmakes.app** (backup: wordshake.app-reporter-relay.workers.dev). Never sleeps. Deploys only with `npm run deploy`.
