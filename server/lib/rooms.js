@@ -29,6 +29,7 @@ const HOME_GONE_MS = 30 * 60 * 1000;                  // a home game whose stude
 const HOME_COUNTDOWN_MS = 3000;                       // a home game has no big screen: the server says "Get ready" for this long
 const HOME_START_MS = 5000;                           // and can't start another round sooner than this
 const TIDY_MS = 60 * 60 * 1000;                       // kept rooms left behind are looked for in the database this often
+const PINS_FRESH_MS = 12 * 60 * 60 * 1000;            // My apps classes: how old the copy of the secret pictures may be
 const MISSED_MAX = 40;                                 // the words a home player missed, longest first, shown after the round
 
 const newToken = () => randomBytes(16).toString("base64url");
@@ -38,7 +39,9 @@ const obj = d => (d && typeof d === "object" ? d : {});
 
 /*
  * Live rooms, held in server memory and copied to the database (liveStore), so a server restart doesn't close them.
- * room = { code, teacherId, hostSocket, classId, className, roster: [{ id, name }] | null,
+ * teacherId is who is hosting; ownerId is whose data the class is filed under (the same, unless the class comes from
+ * My apps: then several teachers can host it, and they share one set of stars; see worker/my-apps.js).
+ * room = { code, teacherId, ownerId, hostSocket, classId, className, roster: [{ id, name }] | null,
  *          players: Map<playerId, { id, name, studentId, token, socketId, avatar: emoji | null }>, phase, createdAt, hostSeenAt,
  *          round: see round.js | null, roundNo, teams: null | { count, of: Map<playerId, team number> }, ownLooks,
  *          coop: Class together on, coopBest: { [coopKey]: { words, points, at } } the class's own bests,
@@ -50,6 +53,10 @@ export function attachRooms(io, {
   saveRound = null, saveHomeRound = null, getStudent = null, getWords = null, buyItem = null, equipItem = null, liveStore = null,
   // The teacher's home game (store.js homeTaskFor): (teacherId, classId, studentId) -> { id, settings, game, done } | null.
   homeTaskFor = null,
+  // The class a teacher asked to host: (teacherId, classId, idToken) -> the class (with ownerId if it isn't filed under them) | null.
+  hostClass = null,
+  // Class codes and pictures checked by My apps (worker/my-apps.js): { owner, join(code, ip), pick(code, studentId, taps, ip) }.
+  shared = null,
   // Student sign-in (store.js): classByCode, createPass, passOwner, forgetPass, getSignin, setSignin, resetPin. null: no accounts.
   signin = null,
   now = Date.now, later = (fn, ms) => setTimeout(fn, ms),
@@ -58,7 +65,7 @@ export function attachRooms(io, {
 }) {
   const rooms = new Map();
   const byTeacher = new Map();
-  const byHome = new Map();   // "teacherId/classId/studentId" -> the code of that student's home game
+  const byHome = new Map();   // "ownerId/classId/studentId" -> the code of that student's home game
   const lookupFails = new Map();
 
   /*
@@ -178,8 +185,14 @@ export function attachRooms(io, {
     })),
   });
   // Signed-in students' devices listen on their class's channel, so the game appears when the teacher opens it.
-  const classChannel = (teacherId, classId) => `class:${teacherId}:${classId}`;
-  const tellClass = room => { if (room.classId && !room.home) io.to(classChannel(room.teacherId, room.classId)).emit("class:room", { code: rooms.get(room.code) === room ? room.code : null }); };
+  const classChannel = (ownerId, classId) => `class:${ownerId}:${classId}`;
+  // This class's open lessons, newest first (two teachers can each have one).
+  const lessonsOf = (ownerId, classId) => [...rooms.values()].filter(r => !r.home && r.classId === classId && r.ownerId === ownerId).sort((a, b) => b.createdAt - a.createdAt);
+  const tellClass = room => {
+    if (!room.classId || room.home) return;
+    const open = rooms.get(room.code) === room ? room : lessonsOf(room.ownerId, room.classId)[0];
+    io.to(classChannel(room.ownerId, room.classId)).emit("class:room", { code: open ? open.code : null });
+  };
   const notify = room => {
     io.to(`host:${room.code}`).emit("room:update", hostView(room));
     io.to(`lookup:${room.code}`).emit("room:roster", lookupView(room));
@@ -194,6 +207,8 @@ export function attachRooms(io, {
    */
   // A home game's rounds are kept apart from the class's lessons (store.js saveHomeRound).
   const saverFor = room => (room.home ? saveHomeRound : saveRound);
+  const saving = new Set();    // save jobs under way
+  const savingFor = test => [...saving].some(job => test(job.room));
   const unsaved = new Set();   // save jobs waiting for a retry, across every room (a closed room's round still counts)
   let saveRuns = Promise.resolve();
 
@@ -238,14 +253,18 @@ export function attachRooms(io, {
   }
   // Saves run one after another (a round waiting on a retry doesn't hold up the rounds after it).
   function runSave(job) {
+    saving.add(job);
     const p = saveRuns.then(() => attemptSave(job)).catch(err => console.error("Saving a round:", err));
     saveRuns = p;
     return p;
   }
   async function attemptSave(job) {
+    try { await trySave(job); } finally { if (!unsaved.has(job)) saving.delete(job); }
+  }
+  async function trySave(job) {
     const { room, round, record } = job;
     let out;
-    try { out = await saverFor(room)(room.teacherId, room.classId, round.id, record, round.endedAt); }
+    try { out = await saverFor(room)(room.ownerId, room.classId, round.id, record, round.endedAt); }
     catch (err) { out = { error: err }; }
     if (!out || out.error) {
       job.tries++;
@@ -383,11 +402,11 @@ export function attachRooms(io, {
    * A home game isn't kept through a restart, never shows the class list, and never touches the class's lessons:
    * its rounds are saved apart (saveHomeRound), and the server runs the clock and shows the answers itself.
    */
-  const homeKey = (teacherId, classId, studentId) => `${teacherId}/${classId}/${studentId}`;
+  const homeKey = (ownerId, classId, studentId) => `${ownerId}/${classId}/${studentId}`;
   // The teacher's home game, read afresh (the teacher may have changed it or switched it off): what the lobby shows, and
   // the board itself for a round on it. A board finished in this game counts as done even before its save lands.
   async function readTask(room) {
-    const t = homeTaskFor ? await homeTaskFor(room.teacherId, room.classId, room.home.studentId) : null;
+    const t = homeTaskFor ? await homeTaskFor(room.ownerId, room.classId, room.home.studentId) : null;
     room.home.task = t ? { id: t.id, settings: t.settings, done: t.done || room.home.done.has(t.id) } : null;
     return t;
   }
@@ -431,7 +450,7 @@ export function attachRooms(io, {
     for (const r of ["host", "players", "lookup"]) io.socketsLeave(`${r}:${room.code}`);
     for (const p of players(room)) { const s = p.socketId && io.sockets.sockets.get(p.socketId); if (s) s.data.player = null; }
     rooms.delete(room.code);
-    if (room.home) { const k = homeKey(room.teacherId, room.classId, room.home.studentId); if (byHome.get(k) === room.code) byHome.delete(k); }
+    if (room.home) { const k = homeKey(room.ownerId, room.classId, room.home.studentId); if (byHome.get(k) === room.code) byHome.delete(k); }
     else if (byTeacher.get(room.teacherId) === room.code) byTeacher.delete(room.teacherId);
     room.closed = true;
     tellClass(room);
@@ -467,7 +486,7 @@ export function attachRooms(io, {
   // The lesson never waits on a broken database: the default looks will do until the next join.
   // undefined = couldn't be read (so the avatar the room already knows stays); null = nothing saved yet.
   const loadStudent = (room, studentId) => (getStudent && room.classId && studentId
-    ? Promise.resolve().then(() => getStudent(room.teacherId, room.classId, studentId)).catch(() => undefined) : Promise.resolve(undefined));
+    ? Promise.resolve().then(() => getStudent(room.ownerId, room.classId, studentId)).catch(() => undefined) : Promise.resolve(undefined));
   const avatarOf = worn => (worn && worn.avatar && ITEM_BY_ID[worn.avatar] ? ITEM_BY_ID[worn.avatar].emoji : null);
   function attachPlayer(socket, room, p, saved) {
     const guest = !p.studentId || !room.classId;
@@ -550,14 +569,16 @@ export function attachRooms(io, {
     const ref = socket.data.player;
     const room = ref && rooms.get(ref.code);
     const p = room && room.players.get(ref.id);
-    if (p) return p.studentId && room.classId ? { teacherId: room.teacherId, classId: room.classId, studentId: p.studentId, room, p } : { error: "guest" };
+    if (p) return p.studentId && room.classId ? { teacherId: room.ownerId, classId: room.classId, studentId: p.studentId, room, p } : { error: "guest" };
     const s = socket.data.student;
     return s ? { teacherId: s.teacherId, classId: s.classId, studentId: s.studentId, room: null, p: null } : { error: "not-joined" };
   }
   // The game open for this class right now, if there is one.
-  async function classRoom(teacherId, classId) {
-    const room = await roomForTeacher(teacherId).catch(() => null);
-    return room && room.classId === classId ? room : null;
+  async function classRoom(ownerId, classId) {
+    const open = lessonsOf(ownerId, classId)[0];
+    const kept = open || !liveStore || !liveStore.byClass ? null : await loadOnce(`class:${ownerId}/${classId}`, () => liveStore.byClass(ownerId, classId));
+    const room = await roomForTeacher(open ? open.teacherId : kept ? kept.teacherId : ownerId).catch(() => null);
+    return room && room.classId === classId && room.ownerId === ownerId ? room : null;
   }
   function setStudent(socket, owner, name, className, pass) {
     const old = socket.data.student;
@@ -585,15 +606,17 @@ export function attachRooms(io, {
     await signin.setSignin(owner.teacherId, owner.classId, owner.studentId, { pinShown: true, pinFails: 0, pinLockedUntil: 0 });
     return pin;
   }
+  // A My apps class's pictures are a copy: only ones refreshed today are shown or practised (they may have been changed since).
+  const stalePins = cls => cls.syncedAt !== undefined && now() - (cls.syncedAt || 0) > PINS_FRESH_MS;
   // Tapped their name in class on a device that isn't signed in: it's remembered, and the very first time the
   // student is shown their pictures. Joining the game never waits on this going wrong.
   async function rememberInClass(socket, room, student) {
     if (!signin || !room.classId) return {};
     try {
-      const owner = { teacherId: room.teacherId, classId: room.classId, studentId: student.id };
+      const owner = { teacherId: room.ownerId, classId: room.classId, studentId: student.id };
       const [state, cls] = await Promise.all([signin.getSignin(owner.teacherId, owner.classId, owner.studentId), getClass(owner.teacherId, owner.classId)]);
       const full = cls && cls.students.find(s => s.id === student.id);
-      if (!full) return {};
+      if (!full || stalePins(cls)) return {};
       const reveal = !state.pinShown || !validPin(full.pin) ? await revealPin(owner, full) : null;
       const pass = await newPass(socket, owner);
       setStudent(socket, owner, full.name, cls.name, pass);
@@ -608,9 +631,9 @@ export function attachRooms(io, {
   async function practiceFor(room, studentId, p) {
     if (!signin || !room.classId || room.home || room.phase !== "lobby" || p.pinDone) return null;
     try {
-      const [state, cls] = await Promise.all([signin.getSignin(room.teacherId, room.classId, studentId), getClass(room.teacherId, room.classId)]);
+      const [state, cls] = await Promise.all([signin.getSignin(room.ownerId, room.classId, studentId), getClass(room.ownerId, room.classId)]);
       const full = cls && cls.students.find(s => s.id === studentId);
-      if (!full || !state.pinShown || !validPin(full.pin)) return null;
+      if (!full || !state.pinShown || !validPin(full.pin) || stalePins(cls)) return null;
       const mode = practiceMode(state, now());
       return mode ? { pin: full.pin, mode } : null;
     } catch (e) {
@@ -636,7 +659,7 @@ export function attachRooms(io, {
     if (!deviceId) {
       for (const [key, code] of [...byHome]) {
         const room = rooms.get(code);
-        if (room && room.teacherId === teacherId && room.classId === classId && (!studentId || room.home.studentId === studentId)) closeRoom(room);
+        if (room && room.ownerId === teacherId && room.classId === classId && (!studentId || room.home.studentId === studentId)) closeRoom(room);
         else if (!room) byHome.delete(key);
       }
     }
@@ -670,15 +693,16 @@ export function attachRooms(io, {
       const teacher = await verifyTeacher(String(idToken || ""));
       let cls = null;
       if (classId != null) {
-        if (typeof classId !== "string" || !/^[A-Za-z0-9]{1,40}$/.test(classId)) return ack({ error: "class-not-found" });
-        cls = await getClass(teacher.id, classId);
+        if (typeof classId !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(classId)) return ack({ error: "class-not-found" });
+        cls = await (hostClass || getClass)(teacher.id, classId, String(idToken || ""));
+        if (cls && cls.error) return ack({ error: cls.error });
         if (!cls) return ack({ error: "class-not-found" });
       }
       const existing = rooms.get(byTeacher.get(teacher.id));
       if (existing) closeRoom(existing, "replaced");
       const code = await freshCode();
       const room = {
-        code, teacherId: teacher.id, hostSocket: null, classId: cls ? classId : null, className: cls ? cls.name : null,
+        code, teacherId: teacher.id, ownerId: (cls && cls.ownerId) || teacher.id, hostSocket: null, classId: cls ? classId : null, className: cls ? cls.name : null,
         roster: cls ? cls.students.map(s => ({ id: s.id, name: s.name })) : null,
         players: new Map(), phase: "lobby", createdAt: now(), hostSeenAt: now(), round: null, roundNo: 0,
         ownLooks: ownLooks !== false, teams: null, coop: false, coopBest: (cls && cls.coopBest) || {},
@@ -875,7 +899,7 @@ export function attachRooms(io, {
       if (!room) {
         const code = await freshCode();
         room = {
-          code, teacherId: s.teacherId, hostSocket: null, classId: s.classId, className: `${student.name}'s game`,
+          code, teacherId: s.teacherId, ownerId: s.teacherId, hostSocket: null, classId: s.classId, className: `${student.name}'s game`,
           roster: null, homeRoster: cls.students.map(x => ({ id: x.id, name: x.name })),
           players: new Map(), phase: "lobby", createdAt: now(), hostSeenAt: now(), round: null, roundNo: 0,
           ownLooks: true, teams: null, coop: false, coopBest: {}, home: { studentId: student.id, name: student.name, task: null, done: new Set() },
@@ -904,7 +928,7 @@ export function attachRooms(io, {
       const cls = owner && await getClass(owner.teacherId, owner.classId);
       const student = cls && cls.students.find(s => s.id === owner.studentId);
       // Signed out by the teacher, or no longer on the class list.
-      if (!student) { if (owner) Promise.resolve().then(() => signin.forgetPass(p)).catch(() => {}); return ack({ error: "signed-out" }); }
+      if (!student) { if (owner && !(shared && owner.teacherId === shared.owner)) Promise.resolve().then(() => signin.forgetPass(p)).catch(() => {}); return ack({ error: "signed-out" }); }
       ack(await signIn(socket, owner, cls.name, student.name, p));
     });
 
@@ -919,7 +943,18 @@ export function attachRooms(io, {
       return { teacherId: ref.teacherId, cls };
     };
 
+    // Class codes for My apps' classes are looked up there (it counts the wrong pictures too). Only a code no older WordShake class has.
+    const sharedCode = async code => {
+      const ip = clientIp(socket), c = cleanClassCode(code);
+      if (!shared || !validClassCode(c) || tooManyFails(ip) || await signin.classByCode(c)) return null;
+      const r = await shared.join(c, ip);
+      if (r.error === "no-class") recordFail(ip);
+      return { ...r, code: c, ip };
+    };
+
     on("student:class", async ({ code }, ack) => {
+      const my = await sharedCode(code);
+      if (my) return ack(my.error ? { error: my.error } : { ok: true, className: my.cls.name, roster: my.cls.students.map(s => ({ id: s.id, name: s.name })) });
       const { cls, error } = await classFromCode(code);
       if (error) return ack({ error });
       ack({ ok: true, className: cls.name, roster: cls.students.map(s => ({ id: s.id, name: s.name })) });
@@ -928,6 +963,19 @@ export function attachRooms(io, {
     // Without pin: { error: "need-pin" } (or "locked"), unless the student has never seen their pictures: then the
     // class code is enough and they're shown them ({ reveal }), in class or not (a student away on game day still gets in).
     on("student:signin", async ({ code, studentId, pin }, ack) => {
+      const my = await sharedCode(code);
+      if (my) {
+        if (my.error) return ack({ error: my.error });
+        const student = my.cls.students.find(s => s.id === studentId);
+        if (!student) return ack({ error: "no-student" });
+        // Still learning: My apps sends the pictures to copy ({ error: "need-pin", pictures }).
+        const r = await shared.pick(my.code, student.id, pin === undefined || pin === null ? null : pin, my.ip);
+        if (r.error) { if (r.error === "wrong-pin") recordFail(my.ip); return ack(r); }
+        const owner = { teacherId: shared.owner, classId: my.cls.id, studentId: student.id };
+        const state = await signin.getSignin(owner.teacherId, owner.classId, owner.studentId);
+        await signin.setSignin(owner.teacherId, owner.classId, owner.studentId, { pinShown: true, ...(r.learning ? {} : signedInFromMemory(state, now())) });
+        return ack(await signIn(socket, owner, my.cls.name, student.name, await newPass(socket, owner)));
+      }
       const { teacherId, cls, error } = await classFromCode(code);
       if (error) return ack({ error });
       const student = cls.students.find(s => s.id === studentId);
@@ -999,7 +1047,7 @@ export function attachRooms(io, {
       if (me === true) {
         const s = socket.data.student;
         if (!s) return ack({ error: "signed-out" });
-        if (s.teacherId !== room.teacherId || s.classId !== room.classId) return ack({ error: "not-your-class" });
+        if (s.teacherId !== room.ownerId || s.classId !== room.classId) return ack({ error: "not-your-class" });
         studentId = s.studentId;
       }
       if (studentId != null) {
@@ -1204,8 +1252,7 @@ export function attachRooms(io, {
   // A teacher gave or took away an award: tell that student's device, so an open trophy cabinet refreshes.
   function rewardsChanged(teacherId, classId, studentId) {
     const told = new Set();
-    const room = rooms.get(byTeacher.get(teacherId));
-    for (const p of room && room.classId === classId ? room.players.values() : []) {
+    for (const p of lessonsOf(teacherId, classId).flatMap(players)) {
       const s = p.studentId === studentId && p.socketId && io.sockets.sockets.get(p.socketId);
       if (s) { s.emit("player:rewards-changed"); told.add(s.id); }
     }
@@ -1219,12 +1266,35 @@ export function attachRooms(io, {
   // A class was deleted: its open room closes (which forgets its kept copy), and a kept copy waiting for a restart goes too.
   async function classDeleted(teacherId, classId) {
     signedOut(teacherId, classId);
-    const open = rooms.get(byTeacher.get(teacherId));
-    if (open && open.classId === classId) closeRoom(open);
+    const open = lessonsOf(teacherId, classId);
+    for (const room of open) closeRoom(room);
     if (!liveStore) return;
-    await (open && open.writing);
-    const snap = await liveStore.byTeacher(teacherId);
-    if (snap && snap.classId === classId) await liveStore.remove(teacherId, snap.code);
+    for (const room of open) await room.writing;
+    const kept = liveStore.byClass ? () => liveStore.byClass(teacherId, classId) : () => liveStore.byTeacher(teacherId);
+    for (let i = 0; i < 10; i++) {   // more than one teacher's room can be waiting
+      const snap = await kept();
+      if (!snap || snap.classId !== classId) return;
+      await liveStore.remove(snap.teacherId, snap.code);
+      if (!liveStore.byClass) return;
+    }
+  }
+
+  // Is this class being played, or is a round of it still to be saved? (Its data mustn't be moved then.)
+  async function classBusy(ownerId, classId) {
+    const its = room => room.ownerId === ownerId && room.classId === classId;
+    if ([...rooms.values()].some(its) || [...unsaved].some(job => its(job.room)) || savingFor(its)) return true;
+    return !!(liveStore && liveStore.byClass && await liveStore.byClass(ownerId, classId));
+  }
+  // A class's data has moved to My apps ids: devices signed in to it carry on as the same student under the new ids.
+  function classMoved(from, to, studentIds) {
+    const ids = io.sockets.adapter.rooms.get(classChannel(from.ownerId, from.classId));
+    for (const id of ids ? [...ids] : []) {
+      const socket = io.sockets.sockets.get(id), s = socket && socket.data.student;
+      if (!s) continue;
+      const studentId = studentIds[s.studentId];
+      if (studentId) setStudent(socket, { teacherId: to.ownerId, classId: to.classId, studentId }, s.name, s.className, s.pass);
+      else { socket.data.student = null; socket.leave(classChannel(from.ownerId, from.classId)); socket.emit("student:signed-out"); }
+    }
   }
 
   // A teacher is deleting their account: every class's room and devices go, and an open room of guests too.
@@ -1235,5 +1305,5 @@ export function attachRooms(io, {
     await (open && open.writing);
   }
 
-  return { rooms, sweep, rewardsChanged, signedOut, classDeleted, teacherDeleted, shutdown };
+  return { rooms, sweep, rewardsChanged, signedOut, classDeleted, teacherDeleted, classBusy, classMoved, shutdown };
 }
