@@ -6,8 +6,9 @@ _Updated 2026-12-23. Read this first in a new session, and update it as each ste
 - [x] 1 Live rooms: the host is kept apart from whose data it is
 - [x] 2 Store: My apps classes under one fixed owner, behind one access check (migration 0002)
 - [x] 3 `worker/my-apps.js`: class lists, the move, edits, joined/deleted lists, class codes, the locker (`/play`). Tests: `test/my-apps.test.js` (a pretend My apps)
-- [ ] 4 The same against a real local My apps, and its deletion check
-- [ ] 5 Screens: dice class picker, moved/name-check notice, clear-stars button, editor that sends only changes, sign-in list, privacy page
+- [x] 4 The same against a real local My apps, and its deletion check (`node scripts/my-apps-check.mjs <accounts repo>`)
+- [x] 5 Screens: moved notice, dice class picker, editor, Remove/Delete, clear stars, sign-in list, student sign-in, locker, privacy page. Walked through in Chrome at phone and iPad sizes with both real apps (`npx vite build && node scripts/both-apps.mjs <accounts repo>`: WordShake :8898, My apps :8897), 2026-12-23. That run found and fixed migration 0002 crashing on Cloudflare (a comment after a `;`); the tests now split migrations the live way.
+  Not tried yet: a real iPad or phone, a full lesson with a shared class, joining two classes through the real screens, the move on a copy of live data.
 - [ ] 6 Rehearse the move on a fresh copy, then Rob's go before each deploy. Accounts goes live first (its migration 0012), then WordShake is registered again with `--play --pictures` and every return address it has now, then WordShake. No pass is switched on before all of that.
 
 ## Live
