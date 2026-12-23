@@ -53,7 +53,11 @@ Render (main) stays live and untouched until the switch; Firebase stays untouche
 - Deployed from branch `cloudflare` (3aa85af), added to My apps, all three secrets set. Firestore copy loaded and every count matched. robmakes.app's Open button and /wordshake go there now. Backup address: wordshake.app-reporter-relay.workers.dev.
 - Render is still up as the way back, with its own Firebase data: anything played there after the copy is not on the new site. Loading a copy again REPLACES everything on the new site, so never do it once people have used it.
 - Trap: after `wrangler secret put`, the running Durable Object kept its old secrets for as long as requests kept arriving (150 s of polling never saw the new one; 100 s of silence did). After setting a secret, leave the site alone for about 2 minutes, then test once.
-- Still to do: a teacher sign-in showing their old classes, a live round with student devices, delete IMPORT_SECRET, delete the local `copy/` folder (student names), redirect wordshake.onrender.com, merge `cloudflare` into main when Render is retired.
+- Old address: since c42eea3 on `main`, every page on wordshake.onrender.com sends people to the same page on the new site (`server/lib/moved.js`; a 200 page, not a 302, because the old service worker would trap a redirect). Way back: set STAY_ON_RENDER=1 on Render, or revert it.
+- My apps, checked 2026-12-23: registered, secret accepted by live Accounts, sign-in page opens for WordShake. No real sign-in had been completed yet.
+- My apps gaps: no `POST /api/accounts/poke`, so a deleted teacher's data goes at the next teacher sign-in rather than overnight. Classes and students are WordShake's own (Rob's choice), so My apps class lists and student/class deletions don't reach it.
+- Never check out `main` while `copy/` exists without care: only this branch's .gitignore covers it (student names).
+- Still to do: a teacher sign-in showing their old classes, a live round with student devices, delete IMPORT_SECRET, delete the local `copy/` folder (student names), merge `cloudflare` into main when Render is retired.
 
 ## Next (ideas waiting for a yes)
 - Home rounds on the Progress page, the teacher's board for home games, and a printable home note with the class code.
