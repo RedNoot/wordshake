@@ -44,8 +44,8 @@ Nothing is live: no D1 database, secrets, address or deploy yet. Render and main
   `npx wrangler d1 execute wordshake --local --file copy/wordshake.sql`, then compare the counts it prints.
   Tested in test/copy.test.js with made-up data, including a teacher's first My apps sign-in taking over their classes.
 - Next: Rob runs the copy against a local D1 (his key file), then a full class test in the browser.
-- Open question for Rob: WordShake keeps its own classes, class codes and picture PINs (only teacher sign-in moves to
-  My apps), or classes move into My apps too (students get My apps codes and pictures; Accounts has no import yet).
+- Decided (Rob, 2026-12-23): WordShake keeps its own classes, class codes and picture PINs. Only teacher sign-in moves
+  to My apps. So WordShake has no My apps class picker; students sign in exactly as before.
 - Needs Rob's yes before it happens: create D1 `wordshake --location oc`, register the app in Accounts
   (`add-app.mjs`), set `ACCOUNTS_SECRET` and `SESSION_SECRET`, deploy, add wordshake.robmakes.app.
 - Plan: Claude Doc "WordShake move to Cloudflare".
