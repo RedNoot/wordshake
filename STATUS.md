@@ -31,7 +31,7 @@ Agreed 2026-12-08. The goal is to lose no player data (stars, words, shop items,
 - Do the student-data check (privacy page, deletion, export) as part of the plan.
 - This replaces the old "Render custom domain" idea.
 
-## In progress: Cloudflare version on branch `cloudflare` (paused 2026-12-23, Rob's call)
+## In progress: Cloudflare version on branch `cloudflare`
 Nothing is live: no D1 database, secrets, address or deploy yet. Render and main are untouched.
 - Done: `server/core.js` (routes + rooms shared by Node and Cloudflare), `worker/store-d1.js` + `migrations/0001_init.sql`,
   `worker/index.js` (one Durable Object runs the API and every room), `worker/socket-server.js` + `src/net.js` (plain
@@ -39,7 +39,11 @@ Nothing is live: no D1 database, secrets, address or deploy yet. Render and main
   My apps id by email on first sign-in), `wrangler.toml`, privacy and /check wording.
 - Checked with `wrangler dev` (copy `.dev.vars.example` to `.dev.vars`): dev sign-in, classes, open a room, a student
   joins, a round is played and saved to D1 and shows on Progress. `npm test` 167 pass.
-- Next: the Firestore -> D1 copy script (Stage 2), then a full class test in the browser.
+- Copy script (Stage 2): `node scripts/copy-from-firestore.mjs` reads Firestore only (needs firebase-service-account.json)
+  and writes `copy/wordshake.sql` + `copy/counts.json` (git-ignored: student names). Load it with
+  `npx wrangler d1 execute wordshake --local --file copy/wordshake.sql`, then compare the counts it prints.
+  Tested in test/copy.test.js with made-up data, including a teacher's first My apps sign-in taking over their classes.
+- Next: Rob runs the copy against a local D1 (his key file), then a full class test in the browser.
 - Open question for Rob: WordShake keeps its own classes, class codes and picture PINs (only teacher sign-in moves to
   My apps), or classes move into My apps too (students get My apps codes and pictures; Accounts has no import yet).
 - Needs Rob's yes before it happens: create D1 `wordshake --location oc`, register the app in Accounts
