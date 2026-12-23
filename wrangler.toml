@@ -1,12 +1,11 @@
 # WordShake on Cloudflare (see worker/index.js and STATUS.md "Move to Cloudflare").
-# Nothing here is live yet: the D1 database, the secrets and the address are made only when Rob says go.
 name = "wordshake"
 main = "worker/index.js"
 compatibility_date = "2026-10-01"
 compatibility_flags = ["nodejs_compat"]
 
-# wordshake.robmakes.app once Rob says go (Stage 3). Until then only the workers.dev address, for testing.
-# routes = [{ pattern = "wordshake.robmakes.app", custom_domain = true }]
+# wordshake.robmakes.app, with the workers.dev address as a backup in case a school blocks robmakes.app.
+routes = [{ pattern = "wordshake.robmakes.app", custom_domain = true }]
 workers_dev = true
 # No request logs: they could carry class codes or which class someone opened.
 observability = { enabled = false }
@@ -15,12 +14,12 @@ observability = { enabled = false }
 [assets]
 directory = "./dist"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/auth/*", "/socket", "/check"]
+run_worker_first = ["/api/*", "/auth/*", "/admin/*", "/socket", "/check"]
 
 # The word lists and the check page are bundled into the Worker as text (worker/data.js).
 [[rules]]
 type = "Text"
-globs = ["**/*.txt", "**/*.html"]
+globs = ["**/*.txt", "**/*.html", "**/*.sql"]
 fallthrough = false
 
 # One object runs every room and the API (worker/index.js). SQLite-backed, so it works on the free plan.
@@ -32,12 +31,8 @@ class_name = "WordShakeServer"
 tag = "v1"
 new_sqlite_classes = ["WordShakeServer"]
 
-# To create (Rob's go): npx wrangler d1 create wordshake --location oc   then put its id here.
-[[d1_databases]]
-binding = "DB"
-database_name = "wordshake"
-database_id = "00000000-0000-0000-0000-000000000000"
-migrations_dir = "migrations"
+# The data lives in the Durable Object's own SQLite storage (worker/do-sql.js), not D1: the account already has the
+# free plan's 10 D1 databases. migrations/*.sql run inside the object when it starts.
 
 # Server errors go to AppReporter (the relay Worker).
 [[services]]
@@ -45,7 +40,8 @@ binding = "REPORTER"
 service = "app-reporter"
 
 # Teacher sign-in comes from My apps (Accounts). Locally, ACCOUNTS_BASE in .dev.vars points at a local Accounts.
-# ACCOUNTS_SECRET (from Accounts scripts/add-app.mjs) and SESSION_SECRET are Worker secrets, never in git.
+# ACCOUNTS_SECRET (from Accounts scripts/add-app.mjs), SESSION_SECRET and, for the move only, IMPORT_SECRET are
+# Worker secrets, never in git.
 [[services]]
 binding = "ACCOUNTS"
 service = "accounts"

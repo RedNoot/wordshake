@@ -32,11 +32,11 @@ export const readCookie = (header, name) => {
 };
 const cookie = (name, value, path, maxAge, secure) => `${name}=${value}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 
-export function teacherAuth(env, { now = Date.now } = {}) {
+export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeacherDeleted = async () => {} } = {}) {
   const db = env.DB;
   const secure = env.SECURE_COOKIES !== "off";
   const accountsUrl = env.ACCOUNTS_BASE || env.ACCOUNTS_URL || "https://accounts.robmakes.app";
-  const acct = () => accounts({
+  const acct = () => accountsClient || accounts({
     app: ACCOUNTS_APP, secret: env.ACCOUNTS_SECRET,
     ...(env.ACCOUNTS_BASE ? { base: env.ACCOUNTS_BASE } : { fetch: (u, i) => env.ACCOUNTS.fetch(u, i) }),
   });
@@ -81,7 +81,30 @@ export function teacherAuth(env, { now = Date.now } = {}) {
     ]);
   }
 
+  /*
+   * My apps' deletions list: a teacher who deleted their My apps account has their WordShake data deleted too.
+   * Read at each sign-in, at most once a minute (Accounts' own rule). WordShake's classes and students are its own,
+   * so only "teacher" entries apply here. The cursor is kept in meta.
+   */
+  async function applyDeletions() {
+    const last = await db.prepare("SELECT value FROM meta WHERE key = 'acctDeletedAt'").first();
+    if (last && now() - Number(last.value) < 60e3) return;
+    await db.prepare("INSERT INTO meta (key, value) VALUES ('acctDeletedAt', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(now())).run();
+    const cur = await db.prepare("SELECT value FROM meta WHERE key = 'acctDeletedNext'").first();
+    let after = cur ? Number(cur.value) : 0;
+    for (let page = 0; page < 10; page++) {
+      const r = await acct().deleted(after, 80);
+      for (const d of r.deleted || []) if (d.kind === "teacher") await onTeacherDeleted(d.id);
+      if (r.next != null) {
+        after = r.next;
+        await db.prepare("INSERT INTO meta (key, value) VALUES ('acctDeletedNext', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(after)).run();
+      }
+      if (!r.more) break;
+    }
+  }
+
   async function startSession(teacher) {
+    await applyDeletions().catch(err => console.error("Reading My apps' deletions failed:", err && err.message));
     await claimOldTeacher(teacher);
     const tok = randomToken();
     await db.batch([
@@ -151,5 +174,5 @@ export function teacherAuth(env, { now = Date.now } = {}) {
 
   const deleteSignIn = teacherId => db.prepare("DELETE FROM sessions WHERE teacher_id = ?").bind(teacherId).run();
 
-  return { verifyTeacher, routes, deleteSignIn, configured, startSession };
+  return { verifyTeacher, routes, deleteSignIn, configured, startSession, applyDeletions };
 }

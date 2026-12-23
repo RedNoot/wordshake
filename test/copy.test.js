@@ -102,3 +102,26 @@ test("a My apps token works until the session ends", async () => {
   t += 3601 * 1000;
   await assert.rejects(auth.verifyTeacher(out.token), { code: "token-expired" });
 });
+
+test("a teacher deleted in My apps has their WordShake data deleted at the next sign-in", async () => {
+  const db = d1Sqlite();
+  db.raw.exec(toSql(dump()).sql);
+  let t = 1_000_000_000_000;
+  const feed = [{ deleted: [], next: 3, more: false }, { deleted: [{ kind: "student", id: "x" }, { kind: "teacher", id: "acct-1" }], next: 7, more: false }];
+  const asked = [];
+  const store = createD1Store(db);
+  const auth = teacherAuth({ DB: db, SESSION_SECRET: "s", ACCOUNTS_SECRET: "x" }, {
+    now: () => t,
+    accountsClient: { deleted: async after => { asked.push(after); return feed.shift() || { deleted: [], next: after, more: false }; } },
+    onTeacherDeleted: id => store.deleteTeacher(id),
+  });
+  await auth.startSession({ id: "acct-1", name: "Rob", email: "rob@example.com" });
+  assert.equal((await store.listClasses("acct-1")).length, 1, "took over the Firebase-era class");
+  await auth.startSession({ id: "acct-2", name: "Other", email: "other@example.com" });
+  assert.equal((await store.listClasses("acct-1")).length, 1, "the list is read at most once a minute");
+  t += 61e3;
+  await auth.startSession({ id: "acct-2", name: "Other", email: "other@example.com" });
+  assert.equal((await store.listClasses("acct-1")).length, 0, "acct-1 deleted their My apps account: their classes went");
+  assert.equal(db.raw.prepare("SELECT COUNT(*) AS n FROM students").get().n, 0);
+  assert.deepEqual(asked, [0, 3], "the cursor is kept");
+});

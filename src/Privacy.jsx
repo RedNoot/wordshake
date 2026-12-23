@@ -79,7 +79,7 @@ export function Privacy() {
 
         <Section title="Where it's kept">
           <List items={[
-            "The database is Cloudflare D1, set up in Cloudflare's Oceania region. Everything about classes and students is stored there.",
+            "The database is Cloudflare's storage for WordShake's server, set up in Cloudflare's Oceania region. Everything about classes and students is stored there.",
             "Teachers sign in through My apps, which keeps each teacher's name and email. Its own privacy page is at accounts.robmakes.app/privacy.",
             "The app runs on Cloudflare, whose servers are in many countries. Information passes through them on its way to the database but isn't stored there, and WordShake keeps no request logs.",
             "Crash reports go from WordShake's server to its error tracker, which runs on Cloudflare (servers may be outside Australia), keeps them for up to 180 days, and posts each problem to a private Discord channel so it can be fixed.",

@@ -12,8 +12,8 @@
     "build": "vite build",
     "start": "cross-env NODE_ENV=production node server/index.js",
     "test": "node --test \"test/**/*.test.js\"",
-    "cf:dev": "vite build && wrangler d1 migrations apply DB --local && wrangler dev --port 8799 --ip 127.0.0.1",
-    "cf:check": "vite build && wrangler deploy --dry-run --outdir .wrangler/dry"
+    "cf:dev": "vite build && wrangler dev --port 8799 --ip 127.0.0.1 --local-upstream localhost:8799",
+    "deploy": "vite build && wrangler deploy"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^5.3.0",

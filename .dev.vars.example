@@ -5,3 +5,5 @@ ACCOUNTS_SECRET=local-only
 # ACCOUNTS_BASE=http://localhost:8787
 DEV_LOGIN=on
 SECURE_COOKIES=off
+# Only while loading a copy from Firestore (scripts/load-copy.mjs): 24 characters or more.
+# IMPORT_SECRET=

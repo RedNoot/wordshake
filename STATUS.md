@@ -31,24 +31,23 @@ Agreed 2026-12-08. The goal is to lose no player data (stars, words, shop items,
 - Do the student-data check (privacy page, deletion, export) as part of the plan.
 - This replaces the old "Render custom domain" idea.
 
-## In progress: Cloudflare version on branch `cloudflare`
-Nothing is live: no D1 database, secrets, address or deploy yet. Render and main are untouched.
-- Done: `server/core.js` (routes + rooms shared by Node and Cloudflare), `worker/store-d1.js` + `migrations/0001_init.sql`,
-  `worker/index.js` (one Durable Object runs the API and every room), `worker/socket-server.js` + `src/net.js` (plain
-  WebSockets in place of Socket.IO), `worker/teacher-auth.js` (My apps sign-in; Firebase-era teachers move onto their
-  My apps id by email on first sign-in), `wrangler.toml`, privacy and /check wording.
-- Checked with `wrangler dev` (copy `.dev.vars.example` to `.dev.vars`): dev sign-in, classes, open a room, a student
-  joins, a round is played and saved to D1 and shows on Progress. `npm test` 167 pass.
-- Copy script (Stage 2): `node scripts/copy-from-firestore.mjs` reads Firestore only (needs firebase-service-account.json)
-  and writes `copy/wordshake.sql` + `copy/counts.json` (git-ignored: student names). Load it with
-  `npx wrangler d1 execute wordshake --local --file copy/wordshake.sql`, then compare the counts it prints.
-  Tested in test/copy.test.js with made-up data, including a teacher's first My apps sign-in taking over their classes.
-- Next: Rob runs the copy against a local D1 (his key file), then a full class test in the browser.
-- Decided (Rob, 2026-12-23): WordShake keeps its own classes, class codes and picture PINs. Only teacher sign-in moves
-  to My apps. So WordShake has no My apps class picker; students sign in exactly as before.
-- Needs Rob's yes before it happens: create D1 `wordshake --location oc`, register the app in Accounts
-  (`add-app.mjs`), set `ACCOUNTS_SECRET` and `SESSION_SECRET`, deploy, add wordshake.robmakes.app.
-- Plan: Claude Doc "WordShake move to Cloudflare".
+## In progress: the move to Cloudflare, on branch `cloudflare` (Rob 2026-12-23: "no test copy needed, just do the move asap")
+Render (main) stays live and untouched until the switch; Firebase stays untouched as the way back.
+- How it runs: `worker/index.js`. One Durable Object (placed in Oceania) runs `server/core.js`'s routes and every live
+  room over WebSockets (`worker/socket-server.js`, browser side `src/net.js`). Its data is in the object's own SQLite
+  storage (`worker/do-sql.js`): the account already had the free plan's 10 D1 databases. Same code as D1 would use
+  (`worker/store-d1.js`, `migrations/`). No Socket.IO fallback to plain web requests: check `/check` at school.
+- Teacher sign-in through My apps (`worker/teacher-auth.js`). WordShake keeps its own classes, codes and picture PINs
+  (Rob 2026-12-23). A Firebase-era teacher's first My apps sign-in with the same email takes over their classes.
+  A teacher deleted in My apps is deleted here (My apps' deletions list, read at sign-ins).
+- Copy: `node scripts/copy-from-firestore.mjs` (reads Firebase only; needs firebase-service-account.json) then
+  `node scripts/load-copy.mjs https://wordshake.robmakes.app` with `IMPORT_SECRET` set: replaces everything and
+  checks the counts. `copy/` is git-ignored (student names).
+- Local: copy `.dev.vars.example` to `.dev.vars`, `npm run cf:dev` (http://localhost:8799, dev sign-in POST /auth/dev).
+- Tests: `npm test` 172 pass (D1 store, copy, sign-in). Checked with wrangler dev: sign-in, classes, room, a student
+  joins, a round is played and saved, copy loads and counts match.
+- After the switch: point wordshake.onrender.com at wordshake.robmakes.app, delete IMPORT_SECRET, keep Firebase until
+  at least the end of February, then shut Render down (Rob's yes).
 
 ## Next (ideas waiting for a yes)
 - Home rounds on the Progress page, the teacher's board for home games, and a printable home note with the class code.
