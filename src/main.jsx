@@ -14,9 +14,9 @@ const preview = /^\/preview\/?$/i.test(window.location.pathname);
 const privacy = /^\/privacy\/?$/i.test(window.location.pathname);
 
 startReporting(join ? "student" : preview ? "preview" : privacy ? "privacy" : "teacher");
-// Our own "waking up" page while the server starts (public/sw.js). Not in development: Vite serves the pages there.
-if (import.meta.env.PROD && "serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+// The Render-era service worker (public/sw.js says why it went): take it off any device that still has it.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then(list => list.forEach(r => r.unregister())).catch(() => {});
 }
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
