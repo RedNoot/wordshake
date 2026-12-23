@@ -333,6 +333,7 @@ export function buildServer({
 
 
   const roomsApi = attachRooms(io, {
+    reportServerError,
     verifyTeacher: async token => {
       if (!storeReady) throw new AuthError(503, "accounts-not-configured");
       return verifyTeacher(token);
@@ -363,8 +364,8 @@ export function buildServer({
 
   // Classes unused for 360 days are deleted: checked a minute after starting and then daily (the store makes sure it runs at most once a day).
   const tidyClasses = () => {
-    if (!storeReady) return;
-    removeInactiveClasses(Date.now())
+    if (!storeReady) return Promise.resolve();
+    return removeInactiveClasses(Date.now())
       .then(async gone => { for (const c of gone) await roomsApi.classDeleted(c.teacherId, c.classId); if (gone.length) console.log(`Deleted ${gone.length} unused class(es)`); })
       .catch(err => console.error("Deleting unused classes failed:", err.message));
   };

@@ -10,7 +10,6 @@ import { MIN_TEAMS, MAX_TEAMS } from "../../shared/teams.js";
 import { snapshotRoom, restoreRoom } from "./snapshot.js";
 import { checkPin, deviceLabel, passFromCookie, practiceMode, practised, signedInFromMemory } from "./signin.js";
 import { cleanClassCode, validClassCode, validPin } from "../../shared/pictures.js";
-import { reportServerError } from "./reporting.js";
 import { newPin } from "./classes.js";
 
 // No vowels, so a code can't spell a word; no 0/O or 1/I to confuse.
@@ -54,6 +53,8 @@ export function attachRooms(io, {
   // Student sign-in (store.js): classByCode, createPass, passOwner, forgetPass, getSignin, setSignin, resetPin. null: no accounts.
   signin = null,
   now = Date.now, later = (fn, ms) => setTimeout(fn, ms),
+  // Crash reporting (server/lib/reporting.js on Node, AppReporter's Worker kit on Cloudflare).
+  reportServerError = () => {},
 }) {
   const rooms = new Map();
   const byTeacher = new Map();

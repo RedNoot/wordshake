@@ -8,7 +8,7 @@ import { Board } from "./components/Board.jsx";
 import { WordOfGame } from "./components/WordOfGame.jsx";
 import { WordWall, bestLine } from "./components/WordWall.jsx";
 import { SoundCard } from "./components/SoundCard.jsx";
-import { signInConfigured, initAuth, signIn, signOut, authFetch, getIdToken } from "./auth.js";
+import { signInConfigured, initAuth, signIn, signOut, authFetch, getIdToken, MY_APPS_URL } from "./auth.js";
 import { getSocket, call } from "./net.js";
 import { ClassLists } from "./ClassLists.jsx";
 import { Lobby } from "./Lobby.jsx";
@@ -162,15 +162,19 @@ export default function WordShakeWorkbook() {
 
   useEffect(() => {
     if (!signInConfigured) return;
-    initAuth().then(loadAccount).catch(() => { setPhase("home"); setAccountNote("Google sign-in didn't finish. Please try again."); });
-    // If Google can't be reached (e.g. blocked on the school network), don't leave the teacher on a loading screen.
+    initAuth().then(loadAccount).catch(() => { setPhase("home"); setAccountNote("Sign-in didn't finish. Please try again."); });
+    // Back from My apps without signing in (the sign-in was cancelled, or took too long).
+    const back = new URLSearchParams(window.location.search).get("signin");
+    if (back) {
+      setAccountNote(back === "unavailable" ? "Sign-in is unavailable right now." : "Sign-in didn't finish. Please try again.");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    // If the server can't be reached, don't leave the teacher on a loading screen.
     const t = setTimeout(() => setPhase(p => (p === "loading" ? "home" : p)), 8000);
     return () => clearTimeout(t);
   }, []); // eslint-disable-line
 
-  const signInHere = () => signIn().then(loadAccount).catch(e => {
-    if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") setAccountNote("Google sign-in didn't finish. Please try again.");
-  });
+  const signInHere = () => signIn();   // leaves for My apps, and comes back signed in
   const signOutHere = async () => {
     if (roomRef.current) await call("host:close");
     await signOut();
@@ -582,6 +586,7 @@ export default function WordShakeWorkbook() {
             {phase !== "classes" && <button className="ws-btn" onClick={() => setPhase("classes")} style={{ background: "none", border: `1px solid ${T.faint}`, color: "var(--ws-text)", borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>My classes</button>}
             {phase !== "progress" && <button className="ws-btn" onClick={() => setPhase("progress")} style={{ background: "none", border: `1px solid ${T.faint}`, color: "var(--ws-text)", borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>Progress</button>}
             <a href="/privacy" style={{ color: T.mist, fontSize: 14 }}>Privacy</a>
+            <a href={MY_APPS_URL} style={{ color: T.mist, fontSize: 14 }}>All my apps</a>
             <span>Signed in as <b style={{ color: "var(--ws-text)" }}>{account.displayName || account.email}</b></span>
             <button className="ws-btn" onClick={signOutHere} style={{ background: "none", border: "none", color: T.mist, textDecoration: "underline", cursor: "pointer", fontSize: 14, padding: 0 }}>Sign out</button>
           </div>
@@ -619,10 +624,10 @@ export default function WordShakeWorkbook() {
 
           <section style={{ width: "min(460px, 100%)", boxSizing: "border-box", border: `1px solid ${T.faint}`, background: "rgb(var(--ws-fg) / .04)", borderRadius: 18, padding: "16px 20px", display: "grid", gap: 10 }}>
             <h2 className="ws-display" style={{ margin: 0, fontSize: 22 }}>Teachers</h2>
-            <p style={{ margin: 0, color: T.mist, fontSize: 15, lineHeight: 1.5 }}>Sign in to run class games, keep class lists and see progress. Any Google account works, school or personal.</p>
+            <p style={{ margin: 0, color: T.mist, fontSize: 15, lineHeight: 1.5 }}>Sign in to run class games, keep class lists and see progress. You sign in with My apps, the same sign-in as your other RobMakes apps.</p>
             {signInConfigured ? (
               <button className="ws-btn ws-display" onClick={signInHere} style={{ fontSize: 19, fontWeight: 700, background: T.amber, color: T.ink, border: "none", borderRadius: 12, padding: "11px 18px", cursor: "pointer", boxShadow: "0 4px 0 var(--ws-amber-edge)" }}>
-                Sign in with Google
+                Sign in with My apps
               </button>
             ) : <div style={{ color: T.amber, fontSize: 15 }}>Sign-in is unavailable right now.</div>}
             <button className="ws-btn" onClick={() => { setSettings(v => ({ ...v, mode: "workbook" })); setPhase("setup"); }} style={{ background: "none", border: "none", color: T.mist, textDecoration: "underline", cursor: "pointer", fontSize: 14.5, padding: 0, justifySelf: "start" }}>
@@ -700,7 +705,7 @@ export default function WordShakeWorkbook() {
               {online && !account && (
                 <div style={{ fontSize: 16, color: T.mist, textAlign: "center" }}>
                   Online games need a teacher account.{" "}
-                  {accountsReady && <button className="ws-btn" onClick={signInHere} style={{ ...link, color: T.amber, fontSize: 16, padding: 0, minHeight: 0 }}>Sign in with Google</button>}
+                  {accountsReady && <button className="ws-btn" onClick={signInHere} style={{ ...link, color: T.amber, fontSize: 16, padding: 0, minHeight: 0 }}>Sign in with My apps</button>}
                 </div>
               )}
 

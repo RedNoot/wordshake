@@ -6,7 +6,7 @@ import { T, CSS, applyTheme } from "./theme.js";
  * Written for teachers and parents. Keep it in step with the server: if a new kind of data is stored
  * (a new collection in server/lib/store.js, a new localStorage key), it belongs here too.
  */
-const UPDATED = "26 October 2026";
+const UPDATED = "23 December 2026";   // the Cloudflare and My apps version: check the wording before it goes live
 
 const Section = ({ title, children }) => (
   <section style={{ display: "grid", gap: 10 }}>
@@ -44,7 +44,7 @@ export function Privacy() {
         <Section title="What WordShake keeps">
           <p style={{ margin: 0 }}><b style={{ color: "var(--ws-text)" }}>About teachers</b></p>
           <List items={[
-            "Your name and email address from Google, when you sign in with Google. WordShake never sees your Google password.",
+            "Your name and email address from My apps (accounts.robmakes.app), the sign-in shared by RobMakes school apps. WordShake never sees your Google password.",
             "When you first and last signed in, and your game settings.",
           ]} />
           <p style={{ margin: 0 }}><b style={{ color: "var(--ws-text)" }}>About each class</b>, entered by its teacher</p>
@@ -79,9 +79,9 @@ export function Privacy() {
 
         <Section title="Where it's kept">
           <List items={[
-            "The database is Google Firebase (Cloud Firestore), in Google's Melbourne data centre. Everything about classes and students is stored there, in Australia.",
-            "Teachers sign in through Firebase Authentication, a Google service that keeps each teacher's sign-in (name and email) on Google's servers, which may be outside Australia.",
-            "The app runs on Render, a hosting service whose servers are overseas. Information passes through them on its way to the database but isn't stored there, apart from short-lived server logs that don't include names.",
+            "The database is Cloudflare D1, set up in Cloudflare's Oceania region. Everything about classes and students is stored there.",
+            "Teachers sign in through My apps, which keeps each teacher's name and email. Its own privacy page is at accounts.robmakes.app/privacy.",
+            "The app runs on Cloudflare, whose servers are in many countries. Information passes through them on its way to the database but isn't stored there, and WordShake keeps no request logs.",
             "Crash reports go from WordShake's server to its error tracker, which runs on Cloudflare (servers may be outside Australia), keeps them for up to 180 days, and posts each problem to a private Discord channel so it can be fixed.",
             "Everything a student's device loads, including the lettering, comes from WordShake itself, and crash reports go through WordShake too. Students' devices don't contact Google or anyone else.",
           ]} />
