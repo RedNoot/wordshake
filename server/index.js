@@ -19,6 +19,7 @@ import { pickSettings, pickRoundSettings } from "./lib/settings.js";
 import { homeRoundSettings } from "../shared/home.js";
 import { pickClass, newPin, LIMITS } from "./lib/classes.js";
 import { attachRooms } from "./lib/rooms.js";
+import { moved } from "./lib/moved.js";
 import { RELAY, VERSION, reportServerError } from "./lib/reporting.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +27,7 @@ const app = express();
 // Every reply says it's from WordShake, so the service worker (public/sw.js) can tell the real site from the host's
 // page while the server is still starting.
 app.use((req, res, next) => { res.set("X-WordShake", "1"); next(); });
+if (process.env.NODE_ENV === "production" && !process.env.STAY_ON_RENDER) app.use(moved);   // the move to Cloudflare
 
 /*
  * Crash reports from the app (the AppReporter kit, see src/main.jsx), passed on to AppReporter so students' devices
