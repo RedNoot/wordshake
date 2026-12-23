@@ -19,6 +19,8 @@ import { countHomeRound } from "../shared/home.js";
  */
 export const GAMES_SHOWN = 150;
 export const INACTIVE_MS = 360 * 24 * 60 * 60 * 1000;
+// How long a teacher's My apps list stands without reading it again: someone who has left a school loses its classes within a week.
+const ACCESS_MS = 7 * 24 * 60 * 60 * 1000;
 const TIDY_EVERY_MS = 20 * 60 * 60 * 1000;
 const DEVICES_MAX = 5;
 const TOUCH_MS = 12 * 60 * 60 * 1000;
@@ -50,7 +52,7 @@ const studentOut = data => ({ ...pickSummary(data), ...pickWallet(data), awards:
 // A document-like view of a row's JSON, for code written against Firestore (wallet.js).
 const docOf = data => ({ exists: !!data, data: () => data || {}, get: k => (data ? data[k] : undefined) });
 
-// Classes that live in My apps are all filed under this owner (worker/shared-store.js), so their teachers share one set of stars.
+// Classes that live in My apps are all filed under this owner (worker/my-apps.js), so their teachers share one set of stars.
 export const MY_APPS = "@myapps";
 // ...and their student rows by student id alone, so stars follow a child who changes class.
 const rowClass = (t, c) => (t === MY_APPS ? "*" : c);
@@ -203,7 +205,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   async function classFor(teacherId, classId) {
     const own = await getClass(teacherId, classId);
     if (own || teacherId === MY_APPS) return own;
-    const ok = await q("SELECT * FROM class_access WHERE teacher_id = ? AND class_id = ? AND hidden = 0", teacherId, classId).first();
+    const ok = await q("SELECT * FROM class_access WHERE teacher_id = ? AND class_id = ? AND hidden = 0 AND seen_at > ?", teacherId, classId, now() - ACCESS_MS).first();
     const cls = ok && await getClass(MY_APPS, classId);
     return cls ? { ...cls, boss: !!ok.boss } : null;
   }
@@ -287,8 +289,8 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   // expiresAt: a sign-in from the My apps locker, on a device other students use too.
   async function createPass({ teacherId, classId, studentId }, device, t, expiresAt = null) {
     const pass = randomBytes(24).toString("base64url");
-    const { results } = await q("SELECT hash FROM student_passes WHERE teacher_id = ? AND class_id = ? AND student_id = ? ORDER BY last_used_at ASC",
-      teacherId, classId, studentId).all();
+    const { results } = await q("SELECT hash FROM student_passes WHERE teacher_id = ? AND class_id = ? AND student_id = ? AND (expires_at IS NULL) = ? ORDER BY last_used_at ASC",
+      teacherId, classId, studentId, expiresAt ? 0 : 1).all();
     const old = results.slice(0, Math.max(0, results.length - DEVICES_MAX + 1));
     await db.batch([
       ...old.map(r => q("DELETE FROM student_passes WHERE hash = ?", r.hash)),
@@ -553,7 +555,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
   };
 
   return {
-    storeReady: true, GAMES_SHOWN, INACTIVE_MS, classFor, clearClass,
+    storeReady: true, GAMES_SHOWN, INACTIVE_MS, ACCESS_MS, classFor, clearClass,
     loadTeacher, saveSettings, listClasses, getClass, countClasses, createClass, updateClass, deleteClass,
     removeInactiveClasses, removeInactiveOf, deleteTeacher, classByCode,
     createPass, passOwner, forgetPass, listDevices, forgetDevices, getSignin, setSignin, listSignin, resetPin,

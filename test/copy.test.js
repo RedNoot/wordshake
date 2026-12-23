@@ -4,6 +4,7 @@ import { d1Sqlite } from "./d1-sqlite.js";
 import { plain, toSql, COUNTS_SQL } from "../scripts/firestore-to-d1.js";
 import { createD1Store } from "../worker/store-d1.js";
 import { teacherAuth } from "../worker/teacher-auth.js";
+import { createMyApps } from "../worker/my-apps.js";
 
 // Looks like a Firestore Timestamp.
 const ts = ms => ({ toMillis: () => ms });
@@ -112,9 +113,11 @@ test("a teacher deleted in My apps has their WordShake data deleted at the next 
   const store = createD1Store(db);
   const auth = teacherAuth({ DB: db, SESSION_SECRET: "s", ACCOUNTS_SECRET: "x" }, {
     now: () => t,
-    accountsClient: { deleted: async after => { asked.push(after); return feed.shift() || { deleted: [], next: after, more: false }; } },
+    accountsClient: { merged: async after => ({ merged: [], classes: [], next: after, more: false }), deleted: async after => { asked.push(after); return feed.shift() || { deleted: [], next: after, more: false }; } },
     onTeacherDeleted: id => store.deleteTeacher(id),
+    onSignIn: () => my.feeds(),
   });
+  const my = createMyApps({ db, store, auth, rooms: () => ({ classBusy: async () => false, signedOut() {} }), now: () => t });
   await auth.startSession({ id: "acct-1", name: "Rob", email: "rob@example.com" });
   assert.equal((await store.listClasses("acct-1")).length, 1, "took over the Firebase-era class");
   await auth.startSession({ id: "acct-2", name: "Other", email: "other@example.com" });

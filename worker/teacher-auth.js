@@ -1,5 +1,6 @@
 import { accounts } from "./accounts/server.js";
 import { AuthError } from "../server/lib/auth-error.js";
+import { PASS_COOKIE } from "../server/lib/signin.js";
 
 /*
  * Teacher sign-in through My apps (Accounts, D:\accounts\docs\HANDOVER-apps.md), for the Cloudflare version.
@@ -32,13 +33,13 @@ export const readCookie = (header, name) => {
 };
 const cookie = (name, value, path, maxAge, secure) => `${name}=${value}; Path=${path}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
 
-export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeacherDeleted = async () => {} } = {}) {
+export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeacherDeleted = async () => {}, onSignIn = async () => {} } = {}) {
   const db = env.DB;
   const secure = env.SECURE_COOKIES !== "off";
   const accountsUrl = env.ACCOUNTS_BASE || env.ACCOUNTS_URL || "https://accounts.robmakes.app";
   const acct = () => accountsClient || accounts({
     app: ACCOUNTS_APP, secret: env.ACCOUNTS_SECRET,
-    ...(env.ACCOUNTS_BASE ? { base: env.ACCOUNTS_BASE } : { fetch: (u, i) => env.ACCOUNTS.fetch(u, i) }),
+    ...(env.ACCOUNTS_BASE ? { base: env.ACCOUNTS_BASE } : { fetch: (u, i) => env.ACCOUNTS.fetch(u, { ...i, signal: AbortSignal.timeout(10e3) }) }),
   });
   const configured = () => !!(env.ACCOUNTS_SECRET && env.SESSION_SECRET);
 
@@ -61,7 +62,7 @@ export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeac
     if (!c || typeof c.exp !== "number" || c.exp * 1000 < now()) throw new AuthError(401, "token-expired");
     const live = await db.prepare("SELECT 1 AS x FROM sessions WHERE hash = ? AND teacher_id = ? AND expires_at > ?").bind(c.sid, c.sub, now()).first();
     if (!live) throw new AuthError(401, "token-expired");
-    return { id: c.sub, name: c.name || "", email: c.email || "" };
+    return { id: c.sub, name: c.name || "", email: c.email || "", sid: c.sid };
   }
 
   // Firebase-era data for this email moves onto the My apps teacher id, the first time they sign in.
@@ -81,35 +82,15 @@ export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeac
     ]);
   }
 
-  /*
-   * My apps' deletions list: a teacher who deleted their My apps account has their WordShake data deleted too.
-   * Read at each sign-in, at most once a minute (Accounts' own rule). WordShake's classes and students are its own,
-   * so only "teacher" entries apply here. The cursor is kept in meta.
-   */
-  async function applyDeletions() {
-    const last = await db.prepare("SELECT value FROM meta WHERE key = 'acctDeletedAt'").first();
-    if (last && now() - Number(last.value) < 60e3) return;
-    await db.prepare("INSERT INTO meta (key, value) VALUES ('acctDeletedAt', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(now())).run();
-    const cur = await db.prepare("SELECT value FROM meta WHERE key = 'acctDeletedNext'").first();
-    let after = cur ? Number(cur.value) : 0;
-    for (let page = 0; page < 10; page++) {
-      const r = await acct().deleted(after, 80);
-      for (const d of r.deleted || []) if (d.kind === "teacher") await onTeacherDeleted(d.id);
-      if (r.next != null) {
-        after = r.next;
-        await db.prepare("INSERT INTO meta (key, value) VALUES ('acctDeletedNext', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value").bind(String(after)).run();
-      }
-      if (!r.more) break;
-    }
-  }
-
-  async function startSession(teacher) {
-    await applyDeletions().catch(err => console.error("Reading My apps' deletions failed:", err && err.message));
+  // acctToken: My apps' own token for this teacher (an hour), kept with the session for reading and editing their classes.
+  async function startSession(teacher, acctToken = null) {
+    await onSignIn().catch(err => console.error("Reading My apps' lists failed:", err && err.message));
     await claimOldTeacher(teacher);
     const tok = randomToken();
     await db.batch([
       db.prepare("DELETE FROM sessions WHERE expires_at < ?").bind(now()),
-      db.prepare("INSERT INTO sessions (hash, teacher_id, expires_at) VALUES (?, ?, ?)").bind(await sha256(tok), teacher.id, now() + SESSION_DAYS * 86400e3),
+      db.prepare("INSERT INTO sessions (hash, teacher_id, expires_at, acct_token, acct_until) VALUES (?, ?, ?, ?, ?)")
+        .bind(await sha256(tok), teacher.id, now() + SESSION_DAYS * 86400e3, acctToken, acctToken ? now() + 55 * 60e3 : null),
       db.prepare(`INSERT INTO teachers (id, name, email, created_at, last_seen_at) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT (id) DO UPDATE SET name = excluded.name, email = excluded.email, last_seen_at = excluded.last_seen_at`)
         .bind(teacher.id, teacher.name || "", teacher.email || "", now(), now()),
@@ -137,7 +118,7 @@ export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeac
       let r;
       try { r = await acct().swapCode(String(req.query.code)); } catch { return back(res, "again"); }
       if (!r || r.kind !== "teacher" || !r.teacher) return back(res, "again");
-      const tok = await startSession(r.teacher);
+      const tok = await startSession(r.teacher, r.token);
       res.set("Set-Cookie", cookie(START_COOKIE, "", "/auth", 0, secure))
         .set("Set-Cookie", cookie(SESSION_COOKIE, tok, "/", SESSION_DAYS * 86400, secure))
         .redirect("/");
@@ -174,5 +155,6 @@ export function teacherAuth(env, { now = Date.now, accountsClient = null, onTeac
 
   const deleteSignIn = teacherId => db.prepare("DELETE FROM sessions WHERE teacher_id = ?").bind(teacherId).run();
 
-  return { verifyTeacher, routes, deleteSignIn, configured, startSession, applyDeletions };
+  const studentCookie = (pass, seconds) => cookie(PASS_COOKIE, pass, "/", seconds, secure);
+  return { verifyTeacher, routes, deleteSignIn, configured, startSession, accounts: acct, teacherDeleted: onTeacherDeleted, studentCookie };
 }

@@ -616,8 +616,9 @@ export function attachRooms(io, {
       const owner = { teacherId: room.ownerId, classId: room.classId, studentId: student.id };
       const [state, cls] = await Promise.all([signin.getSignin(owner.teacherId, owner.classId, owner.studentId), getClass(owner.teacherId, owner.classId)]);
       const full = cls && cls.students.find(s => s.id === student.id);
-      if (!full || stalePins(cls)) return {};
-      const reveal = !state.pinShown || !validPin(full.pin) ? await revealPin(owner, full) : null;
+      if (!full) return {};
+      const mine = !(shared && owner.teacherId === shared.owner);   // My apps gives out its own pictures
+      const reveal = !stalePins(cls) && (validPin(full.pin) ? !state.pinShown : mine) ? await revealPin(owner, full) : null;
       const pass = await newPass(socket, owner);
       setStudent(socket, owner, full.name, cls.name, pass);
       return { pass, reveal };
@@ -970,10 +971,11 @@ export function attachRooms(io, {
         if (!student) return ack({ error: "no-student" });
         // Still learning: My apps sends the pictures to copy ({ error: "need-pin", pictures }).
         const r = await shared.pick(my.code, student.id, pin === undefined || pin === null ? null : pin, my.ip);
+        if (r.error === "need-pin") socket.data.learning = r.pictures ? student.id : null;
         if (r.error) { if (r.error === "wrong-pin") recordFail(my.ip); return ack(r); }
         const owner = { teacherId: shared.owner, classId: my.cls.id, studentId: student.id };
         const state = await signin.getSignin(owner.teacherId, owner.classId, owner.studentId);
-        await signin.setSignin(owner.teacherId, owner.classId, owner.studentId, { pinShown: true, ...(r.learning ? {} : signedInFromMemory(state, now())) });
+        await signin.setSignin(owner.teacherId, owner.classId, owner.studentId, { pinShown: true, ...(socket.data.learning === student.id ? {} : signedInFromMemory(state, now())) });
         return ack(await signIn(socket, owner, my.cls.name, student.name, await newPass(socket, owner)));
       }
       const { teacherId, cls, error } = await classFromCode(code);
@@ -1286,12 +1288,13 @@ export function attachRooms(io, {
     return !!(liveStore && liveStore.byClass && await liveStore.byClass(ownerId, classId));
   }
   // A class's data has moved to My apps ids: devices signed in to it carry on as the same student under the new ids.
+  // (studentIds null: two My apps classes became one, and the students' ids stay.)
   function classMoved(from, to, studentIds) {
     const ids = io.sockets.adapter.rooms.get(classChannel(from.ownerId, from.classId));
     for (const id of ids ? [...ids] : []) {
       const socket = io.sockets.sockets.get(id), s = socket && socket.data.student;
       if (!s) continue;
-      const studentId = studentIds[s.studentId];
+      const studentId = studentIds ? studentIds[s.studentId] : s.studentId;
       if (studentId) setStudent(socket, { teacherId: to.ownerId, classId: to.classId, studentId }, s.name, s.className, s.pass);
       else { socket.data.student = null; socket.leave(classChannel(from.ownerId, from.classId)); socket.emit("student:signed-out"); }
     }
@@ -1305,5 +1308,12 @@ export function attachRooms(io, {
     await (open && open.writing);
   }
 
-  return { rooms, sweep, rewardsChanged, signedOut, classDeleted, teacherDeleted, classBusy, classMoved, shutdown };
+  // Two My apps copies of one student became one: their devices carry on as the one that was kept.
+  function studentJoined(ownerId, from, to) {
+    for (const socket of io.sockets.sockets.values()) {
+      const s = socket.data.student;
+      if (s && s.teacherId === ownerId && s.studentId === from) s.studentId = to;
+    }
+  }
+  return { rooms, sweep, studentJoined, rewardsChanged, signedOut, classDeleted, teacherDeleted, classBusy, classMoved, shutdown };
 }

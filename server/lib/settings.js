@@ -12,7 +12,7 @@ export function pickSettings(s) {
   const { seconds, size, minLen, sound, showCount, phSound, phTicked, phBonus, hints = true, hintSeconds = 15, mode = "online", classId = null, ownLooks = true, wordOfGame = false } = s;
   const ok = [60, 120, 180, 240, 300].includes(seconds) && [4, 5, 6].includes(size) && [2, 3, 4].includes(minLen)
     && isBool(sound) && isBool(showCount) && isBool(phBonus) && isBool(hints) && resolveSound(phSound, phTicked) !== undefined
-    && HINT_SECONDS.includes(hintSeconds) && ["online", "workbook"].includes(mode) && isBool(ownLooks) && isBool(wordOfGame) && (classId === null || (typeof classId === "string" && /^[A-Za-z0-9]{1,40}$/.test(classId)));
+    && HINT_SECONDS.includes(hintSeconds) && ["online", "workbook"].includes(mode) && isBool(ownLooks) && isBool(wordOfGame) && (classId === null || (typeof classId === "string" && /^[A-Za-z0-9_-]{1,40}$/.test(classId)));
   return ok ? { seconds, size, minLen, sound, showCount, phSound, phTicked, phBonus, hints, hintSeconds, mode, classId, ownLooks, wordOfGame } : null;
 }
 

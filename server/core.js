@@ -21,12 +21,13 @@ import { RELAY } from "./lib/relay.js";
  *   io        a Socket.IO server, or worker/socket-server.js
  *   store     server/lib/store.js (Firestore) or worker/store-d1.js (D1): the same functions
  *   verifyTeacher(token) -> { id, name, email }, throws AuthError
+ *   hostClass, shared   classes from My apps, on Cloudflare only (see server/lib/rooms.js and worker/my-apps.js)
  *   mw        { text, json }: body parsers (Express needs them; the Worker router parses bodies itself)
  * Returns { roomsApi, tidyClasses }: the host runs tidyClasses about once a day.
  */
 export function buildServer({
   app, io, store, verifyTeacher, authConfigured, mw = {}, relayFetch = fetch, secureCookies = false,
-  version = "0-dev", reportServerError = () => {},
+  version = "0-dev", reportServerError = () => {}, hostClass = null, shared = null,
 }) {
   const VERSION = version;
   const { storeReady, loadTeacher, saveSettings, listClasses, getClass, countClasses, createClass, updateClass, deleteClass, deleteTeacher, removeInactiveClasses, saveRound, listGames, deleteGame, GAMES_SHOWN, setHomeTask, clearHomeTask, homeTaskFor, homeTaskResults,
@@ -346,6 +347,7 @@ export function buildServer({
       return verifyTeacher(token);
     },
     getClass,
+    hostClass, shared,   // classes from My apps (worker/my-apps.js)
     makeGame,
     isRealWord,
     // Progress tracking never gets in the way of a lesson: a failed save is retried by the room in the background.

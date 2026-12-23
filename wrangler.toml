@@ -14,7 +14,7 @@ observability = { enabled = false }
 [assets]
 directory = "./dist"
 not_found_handling = "single-page-application"
-run_worker_first = ["/api/*", "/auth/*", "/admin/*", "/socket", "/check"]
+run_worker_first = ["/api/*", "/auth/*", "/admin/*", "/play", "/socket", "/check"]
 
 # The word lists and the check page are bundled into the Worker as text (worker/data.js).
 [[rules]]

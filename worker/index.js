@@ -4,6 +4,7 @@ import { miniExpress, textBody } from "./mini-express.js";
 import { SocketServer } from "./socket-server.js";
 import { createD1Store } from "./store-d1.js";
 import { teacherAuth } from "./teacher-auth.js";
+import { createMyApps } from "./my-apps.js";
 import { reporting } from "./app-reporter-worker.js";
 import checkPage from "./check.html";
 import { doSql, migrate } from "./do-sql.js";
@@ -27,11 +28,11 @@ const MIGRATIONS = [["0001_init.sql", m0001], ["0002_my_apps_classes.sql", m0002
  */
 const r = reporting({
   app: "wordshake", version: env => env.APP_VERSION,
-  scrubPaths: [[/\/api\/classes\/[^/]+/, "/api/classes/:id"], [/\/students\/[^/]+/, "/students/:sid"], [/\/(games|awards|devices)\/[^/]+/, "/$1/:id"]],
+  scrubPaths: [[/\/classes\/[^/]+/, "/classes/:id"], [/\/students\/[^/]+/, "/students/:sid"], [/\/(games|awards|devices)\/[^/]+/, "/$1/:id"]],
 });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const TO_SERVER = /^\/(api|auth|socket|check|admin)(\/|$)/;
+const TO_SERVER = /^\/(api|auth|socket|check|admin|play)(\/|$)/;
 
 class Server extends DurableObject {
   constructor(ctx, env) {
@@ -43,6 +44,7 @@ class Server extends DurableObject {
     this.io = new SocketServer({ onError: (err, event) => { console.error(err); r.capture(err, env, { context: { event } }); } });
     // A teacher who deleted their My apps account: their rooms close and everything of theirs goes.
     this.auth = teacherAuth(env, {
+      onSignIn: () => this.myApps.feeds(),
       onTeacherDeleted: async teacherId => {
         const classes = await this.store.listClasses(teacherId);
         await this.roomsApi.teacherDeleted(teacherId, classes.map(c => c.id));
@@ -51,6 +53,8 @@ class Server extends DurableObject {
     });
     this.store = createD1Store(env.DB, { deleteSignIn: this.auth.deleteSignIn });
     this.auth.routes(this.app);
+    this.myApps = createMyApps({ db: env.DB, store: this.store, auth: this.auth, rooms: () => this.roomsApi });
+    this.myApps.routes(this.app, { onError: (err, extra) => { console.error(err); r.capture(err, env, extra); } });
     this.importRoute(env);
     this.io.on("connection", socket => {
       socket.on("check:ping", (sentAt, ack) => { if (typeof ack === "function") ack(sentAt); });
@@ -59,6 +63,7 @@ class Server extends DurableObject {
       app: this.app, io: this.io, store: this.store,
       verifyTeacher: token => this.auth.verifyTeacher(token),
       authConfigured: this.auth.configured(),
+      hostClass: this.myApps.hostClass, shared: this.myApps.shared,
       mw: { text: textBody },
       // AppReporter's relay is another Worker on this account: reach it through its service binding.
       relayFetch: (url, init) => (env.REPORTER ? env.REPORTER.fetch(url, init) : fetch(url, init)),
@@ -113,7 +118,10 @@ class Server extends DurableObject {
   }
 
   async alarm() {
-    try { await this.tidyClasses(); }
+    try {
+      await this.tidyClasses();
+      if (this.auth.configured()) await this.myApps.tidy().catch(err => console.error("The My apps tidy failed:", err && err.message));
+    }
     finally { await this.ctx.storage.setAlarm(Date.now() + DAY_MS); }
   }
 }

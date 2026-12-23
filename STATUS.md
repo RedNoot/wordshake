@@ -2,7 +2,13 @@
 
 _Updated 2026-12-23. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
 
-**Next (planned 2026-12-23, not built):** one class list shared with My apps. The plan and mockup are in the accounts repo: `docs/wordshake-connection.md`.
+**In progress (branch `my-apps-classes`, NOT live, `main` untouched):** one class list shared with My apps. Plan, mockup and rules: the accounts repo, `docs/wordshake-connection.md`.
+- [x] 1 Live rooms: the host is kept apart from whose data it is
+- [x] 2 Store: My apps classes under one fixed owner, behind one access check (migration 0002)
+- [x] 3 `worker/my-apps.js`: class lists, the move, edits, joined/deleted lists, class codes, the locker (`/play`). Tests: `test/my-apps.test.js` (a pretend My apps)
+- [ ] 4 The same against a real local My apps, and its deletion check
+- [ ] 5 Screens: dice class picker, moved/name-check notice, clear-stars button, editor that sends only changes, sign-in list, privacy page
+- [ ] 6 Rehearse the move on a fresh copy, then Rob's go before each deploy. Accounts goes live first (its migration 0012), then WordShake is registered again with `--play --pictures` and every return address it has now, then WordShake. No pass is switched on before all of that.
 
 ## Live
 - **DevNotes kit LIVE (2026-12-22):** pages load `https://devnotes.robmakes.app/kit/devnotes.js` (Rob's Ctrl+Alt+N / two-finger-hold dev notes, `D:\GodotDevNotes\web`). Live as Render b993a30.

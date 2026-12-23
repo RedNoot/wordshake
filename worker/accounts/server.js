@@ -20,6 +20,24 @@
      await acct.classes(teacherToken)              // this teacher's classes in your app
      await acct.roster(teacherToken, classId)      // students with pictures, waits and year_level (0 = Prep, 1-12, null = not set)
      await acct.unlock(teacherToken, studentId)    // end a picture wait
+     classes() entries say what this teacher may do: { plan: 'free'|'pass'|'school', shared, can_delete }, and the list
+     carries can_make (false for a teacher in a paid school who isn't a super admin).
+
+   Editing the one class list from inside your app (teacher token; Accounts checks permission every time):
+     await acct.makeClass(t, { name, code? })                 // { id, code } | 403 super-admin-only | 409 code-taken
+     await acct.renameClass(t, classId, name)
+     await acct.deleteClass(t, classId)                       // 7-day bin, everywhere | 409 shared-class: take it off YOUR list only
+     await acct.newCode(t, classId, code?)                    // { code }
+     await acct.addStudents(t, classId, names, { year_level?, keep_both? })   // { added: [{ id, name }], skipped: [name], skipped_typed }
+     await acct.renameStudent(t, classId, studentId, name)    // { name } as saved: always different from the rest of the class
+     await acct.removeStudent(t, classId, studentId)          // { binned }: false = they only left this class
+     await acct.moveStudent(t, classId, studentId, toClassId) // same student id, so what you hold for them follows
+     await acct.setPictures(t, classId, studentId, 'new' | 'show')
+     await acct.bin(t); await acct.restore(t, binId)
+   Moving classes you already had into Accounts (docs/wordshake-connection.md):
+     await acct.reserveCodes(codes)                           // first, for every code still in use: nobody else can take them
+     await acct.importClass(t, { old_id, name, code, students: [{ old_id, name, pictures?, shown? }] })
+       // { class_id, code, code_changed, students: { oldId: newId }, clashes, again }. Safe to repeat: same answer.
      Student details (sport apps): roster entries also carry gender ('G' | 'B' | null), birth_year (year only) and house_id.
      A house_id that isn't in acct.houses() reads as "not set".
      await acct.houses(teacherToken)               // { houses: [{ id, name, colour }], scope: 'school' | 'teacher' }
@@ -34,7 +52,10 @@
    Prove it with kit/deletion-check.mjs in your end-to-end test.
    Merging (no teacher token): a teacher joined a school and two copies of a child became one. Move whatever you hold
    for `from` onto `to` (keep your own copy for `to` if you have both). Same cursor rules as deleted:
-     await acct.merged(after)                      // { merged: [{ from, to }], next, more }
+     await acct.merged(after)                      // { merged: [{ from, to }], classes: [{ from, to }], next, more }
+   classes: two copies of a class became one; move its games and settings too. The old class id is ALSO on the deletions
+   list, so the order matters. Each time: 1. read a page of deleted; 2. read ALL of merged and apply it; 3. apply that
+   page of deleted. (Merges first and deletions second can miss a join made between the two reads.)
 
    Supporter pass (every app is free; teachers are asked once a year to chip in). Show your own card, in your app's look,
    only when state.ask is set ('first', or 'renew' for a past supporter). Never to students, never blocking anything:
@@ -52,6 +73,8 @@ export const ISSUER = 'https://accounts.robmakes.app';
 export class AccountsError extends Error {
   constructor(status, data) { super(`Accounts said ${data?.err || status}`); this.status = status; this.err = data?.err; this.data = data; }
 }
+
+const enc = encodeURIComponent;
 
 export function accounts({ app, secret, base = ISSUER, issuer = ISSUER, fetch: f = globalThis.fetch.bind(globalThis), now }) {
   if (!app) throw new Error('accounts(): app id needed');
@@ -101,6 +124,19 @@ export function accounts({ app, secret, base = ISSUER, issuer = ISSUER, fetch: f
     classes: teacher => call('GET', '/api/app/classes', { teacher }),
     roster: (teacher, classId) => call('GET', `/api/app/classes/${encodeURIComponent(classId)}/students`, { teacher }),
     unlock: (teacher, studentId) => call('POST', `/api/app/students/${encodeURIComponent(studentId)}/unlock`, { teacher, body: {} }),
+    makeClass: (teacher, b) => call('POST', '/api/app/classes', { teacher, body: b }),
+    renameClass: (teacher, id, name) => call('PATCH', `/api/app/classes/${enc(id)}`, { teacher, body: { name } }),
+    deleteClass: (teacher, id) => call('DELETE', `/api/app/classes/${enc(id)}`, { teacher }),
+    newCode: (teacher, id, code) => call('POST', `/api/app/classes/${enc(id)}/code`, { teacher, body: { code } }),
+    addStudents: (teacher, id, names, opts = {}) => call('POST', `/api/app/classes/${enc(id)}/students`, { teacher, body: { names, ...opts } }),
+    renameStudent: (teacher, id, sid, name) => call('PATCH', `/api/app/classes/${enc(id)}/students/${enc(sid)}`, { teacher, body: { name } }),
+    removeStudent: (teacher, id, sid) => call('DELETE', `/api/app/classes/${enc(id)}/students/${enc(sid)}`, { teacher }),
+    moveStudent: (teacher, id, sid, to) => call('POST', `/api/app/classes/${enc(id)}/students/${enc(sid)}/move`, { teacher, body: { to } }),
+    setPictures: (teacher, id, sid, action) => call('POST', `/api/app/classes/${enc(id)}/students/${enc(sid)}/pictures`, { teacher, body: { action } }),
+    bin: teacher => call('GET', '/api/app/bin', { teacher }),
+    restore: (teacher, id) => call('POST', `/api/app/bin/${enc(id)}/restore`, { teacher, body: {} }),
+    reserveCodes: codes => call('POST', '/api/app/reserve-codes', { body: { codes } }),
+    importClass: (teacher, b) => call('POST', '/api/app/import', { teacher, body: b }),
     houses: teacher => call('GET', '/api/app/houses', { teacher }),
     saveHouses: (teacher, houses) => call('PUT', '/api/app/houses', { teacher, body: { houses } }),
     saveDetails: (teacher, classId, students) => call('PUT', `/api/app/classes/${encodeURIComponent(classId)}/details`, { teacher, body: { students } }),
