@@ -26,6 +26,7 @@ _Updated 2026-12-23. Read this first in a new session, and update it as each ste
 - Teacher sign-in is My apps (`worker/teacher-auth.js`). WordShake keeps its own classes, codes and picture PINs (Rob's choice). An old teacher's first My apps sign-in with the same email takes over their classes.
 - Never load a Firestore copy again (`scripts/load-copy.mjs`): it REPLACES everything on the live site.
 - Trap: after `wrangler secret put`, the running object keeps its old secrets while requests keep arriving. Leave the site alone for about 2 minutes, then test once.
+- Trap: the same goes for a deploy (seen 2026-12-23): pages update at once, but the server kept running the old version until the site had been quiet for about 2 minutes, with no WordShake page left open. `/api/status` shows the version really running; check it after every deploy.
 - Trap: no service worker. The Render-era one broke the sign-in redirect; `public/sw.js` now only removes it. Keep that file until the end of 2027.
 - **Old address:** wordshake.onrender.com sends every page to the new site (`server/lib/moved.js`).
 - **The way back:** Render runs c42eea3, kept as branch `render-fallback`; with STAY_ON_RENDER=1 set on Render it's the old app on Firebase. Anything saved on Cloudflare since the move would not be there. Keep Render and Firebase until at least the end of February 2027, then shut both down (Rob's yes).
