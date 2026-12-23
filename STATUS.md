@@ -1,10 +1,10 @@
 # WordShake: status
 
-_Updated 2026-11-24. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
+_Updated 2026-12-23. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
 
 ## Live
 - **DevNotes kit LIVE (2026-12-22):** pages load `https://devnotes.robmakes.app/kit/devnotes.js` (Rob's Ctrl+Alt+N / two-finger-hold dev notes, `D:\GodotDevNotes\web`). Live as Render b993a30.
-- Hosted on Render (free tier, sleeps when idle; a waking page covers the cold start). It auto-deploys on every push to main.
+- **Hosted on Cloudflare since 2026-12-23: https://wordshake.robmakes.app** (backup: wordshake.app-reporter-relay.workers.dev). Never sleeps. Deploys only with `npm run deploy`.
 - Class games on the big screen, plus:
   - student sign-in by class code and a 3-picture PIN, with picture practice;
   - home games with guests;
@@ -20,25 +20,29 @@ _Updated 2026-11-24. Read this first in a new session, and update it as each ste
 ## In progress
 - Nothing. Full screen hasn't been tried on the classroom projector yet.
 
-## Planned: move to Cloudflare (end of Dec 2026, after school finishes)
-Agreed 2026-12-08. The goal is to lose no player data (stars, words, shop items, awards, PINs, class codes, games, home tasks).
-1. Build the Cloudflare version next to Render (Render stays live): D1 in Oceania for data, Durable Objects for live rooms in place of socket.io, Worker for the API and static files.
-2. Write a Firestore → D1 copy script. Re-run it while testing and check the counts match (classes, students, total stars).
-3. Test at wordshake.robmakes.app against a copy of real data.
-4. Switch over outside school time: pause Render, do a final copy, point the address at Cloudflare, redirect onrender.
-5. Keep Firebase untouched for a month as the rollback.
-- Open question: move to Accounts sign-in in the same go (map Firebase teachers/classes to Accounts ids)? Recommended.
-- Do the student-data check (privacy page, deletion, export) as part of the plan.
-- This replaces the old "Render custom domain" idea.
+## The move to Cloudflare: DONE 2026-12-23
+- All Firestore data copied and every count matched. A real teacher signed in through My apps and found their class. Import secret and local copy deleted. Branch `cloudflare` merged into `main`.
+- How it runs: `worker/index.js`. One Durable Object (placed in Oceania) runs `server/core.js`'s routes and every live room over WebSockets (`worker/socket-server.js`, browser side `src/net.js`). Its data is in the object's own SQLite storage (`worker/do-sql.js`, `migrations/`), not D1: the account had the free plan's 10 D1 databases. 30 days of point-in-time recovery.
+- Teacher sign-in is My apps (`worker/teacher-auth.js`). WordShake keeps its own classes, codes and picture PINs (Rob's choice). An old teacher's first My apps sign-in with the same email takes over their classes.
+- Never load a Firestore copy again (`scripts/load-copy.mjs`): it REPLACES everything on the live site.
+- Trap: after `wrangler secret put`, the running object keeps its old secrets while requests keep arriving. Leave the site alone for about 2 minutes, then test once.
+- Trap: no service worker. The Render-era one broke the sign-in redirect; `public/sw.js` now only removes it. Keep that file until the end of 2027.
+- **Old address:** wordshake.onrender.com sends every page to the new site (`server/lib/moved.js`).
+- **The way back:** Render runs c42eea3, kept as branch `render-fallback`; with STAY_ON_RENDER=1 set on Render it's the old app on Firebase. Anything saved on Cloudflare since the move would not be there. Keep Render and Firebase until at least the end of February 2027, then shut both down (Rob's yes).
+
+### Left over
+- A live round with real student devices at school; open `/check` there first (there's no fallback if the network blocks WebSockets).
+- No `POST /api/accounts/poke`: a teacher deleted in My apps is deleted here at the next teacher sign-in, not overnight.
 
 ## Next (ideas waiting for a yes)
 - Home rounds on the Progress page, the teacher's board for home games, and a printable home note with the class code.
 
 ## Run, test, deploy
 - `npm test` (prebuild runs it too).
-- Deploy = push to main, which Render picks up. Add `[skip render]` to a commit message that shouldn't deploy, such as a docs-only change.
+- Deploy = commit and push main, then `npm run deploy` (tests, build, Cloudflare).
+- Until Render's auto-deploy is switched off, put `[skip render]` in every commit message on main, or Render rebuilds and the way back is lost.
 
 ## Rules for this repo
-- **Never push during a lesson:** a Render deploy restarts the server and wipes live rooms.
+- **Never deploy during a lesson:** it restarts the server under live rooms.
 - Rewards compare a student only with their own past. No leaderboards or levels.
 - Emoji must be below U+1FA70 (Windows 10 shows boxes); a test enforces this.

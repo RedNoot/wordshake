@@ -1,38 +1,55 @@
-import { initializeApp } from "firebase/app";
-import { getAuth, onAuthStateChanged, signInWithPopup, signOut as firebaseSignOut, GoogleAuthProvider } from "firebase/auth";
-import authConfig from "../auth.config.json";
+/*
+ * Teacher sign-in through My apps (accounts.robmakes.app), the sign-in shared by Rob's school apps.
+ * Signing in leaves the page for My apps and comes back signed in (worker/teacher-auth.js); the session is an
+ * HttpOnly cookie. Pages ask /api/auth/token for a short-lived token, which they send the way they used to send
+ * a Google ID token: as "Authorization: Bearer" on API calls and with host:open / host:resume.
+ */
+export const signInConfigured = true;
+export const MY_APPS_URL = "https://accounts.robmakes.app";
 
-export const signInConfigured = !!authConfig.firebase.apiKey;
+let session = null;   // { token, until, user: { displayName, email } }
+let ready = null;
 
-const auth = signInConfigured ? getAuth(initializeApp(authConfig.firebase)) : null;
+async function fetchToken() {
+  const res = await fetch("/api/auth/token", { credentials: "same-origin", cache: "no-store" });
+  if (res.status === 401) { session = null; return null; }
+  if (!res.ok) throw new Error(`sign-in check failed (${res.status})`);
+  const b = await res.json();
+  session = { token: b.token, until: Date.now() + (b.expiresIn - 60) * 1000, user: { displayName: b.name, email: b.email } };
+  return session;
+}
 
-let ready;
-// Resolves to the signed-in user (or null) once Firebase has restored any previous sign-in.
+// Resolves to the signed-in teacher ({ displayName, email }) or null.
 export function initAuth() {
-  ready ??= new Promise(resolve => {
-    if (!auth) return resolve(null);
-    const stop = onAuthStateChanged(auth, user => { stop(); resolve(user); });
-  });
+  ready ??= fetchToken().then(s => (s ? s.user : null));
   return ready;
 }
 
-export async function signIn() {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: "select_account" });
-  return (await signInWithPopup(auth, provider)).user;
+// Goes to My apps to sign in; the page comes back signed in, so this never resolves.
+export function signIn() {
+  window.location.assign("/auth/start");
+  return new Promise(() => {});
 }
 
-// Signs out of WordShake only; the teacher stays signed in to Google.
-export const signOut = () => firebaseSignOut(auth);
+// Signs out of WordShake only; the teacher stays signed in to My apps.
+export async function signOut() {
+  await fetch("/auth/signout", { method: "POST", credentials: "same-origin" }).catch(() => {});
+  session = null;
+  ready = null;
+}
 
-// Fetch with the teacher's ID token; retries once with a fresh token if the server says it has expired.
+// A current token for the signed-in teacher, for opening or resuming a live room.
+export async function getIdToken(fresh = false) {
+  if (fresh || !session || session.until < Date.now()) await fetchToken();
+  if (!session) throw new Error("signed-out");
+  return session.token;
+}
+
+// Fetch with the teacher's token; retries once with a fresh token if the server says it has expired.
 export async function authFetch(url, options = {}) {
-  for (const forceRefresh of [false, true]) {
-    const idToken = await auth.currentUser.getIdToken(forceRefresh);
-    const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${idToken}` } });
-    if (res.status !== 401 || forceRefresh) return res;
+  for (const fresh of [false, true]) {
+    const token = await getIdToken(fresh);
+    const res = await fetch(url, { ...options, headers: { ...options.headers, Authorization: `Bearer ${token}` } });
+    if (res.status !== 401 || fresh) return res;
   }
 }
-
-// A fresh ID token for the signed-in teacher, for opening or resuming a live room.
-export const getIdToken = () => auth.currentUser.getIdToken();

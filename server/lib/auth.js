@@ -3,16 +3,12 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { getAuth } from "firebase-admin/auth";
 import { firebaseApp } from "./firebase.js";
+import { AuthError } from "./auth-error.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const AUTH = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "..", "auth.config.json"), "utf8"));
 
-export class AuthError extends Error {
-  constructor(status, code, extra = {}) {
-    super(code);
-    Object.assign(this, { status, code }, extra);
-  }
-}
+export { AuthError };
 
 const verifyWithFirebase = token => getAuth(firebaseApp).verifyIdToken(token);
 
