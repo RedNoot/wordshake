@@ -269,6 +269,7 @@ export function createD1Store(db, { deleteSignIn = async () => {}, now = Date.no
     for (const r of results) await deleteClass(teacherId, r.id);
     await db.batch([
       q("DELETE FROM live_rooms WHERE teacher_id = ?", teacherId),
+      q("DELETE FROM meta WHERE key = ?", `list:${teacherId}`),   // what My apps last said about their list
       q("DELETE FROM class_access WHERE teacher_id = ?", teacherId),
       q("DELETE FROM id_map WHERE old_teacher = ?", teacherId),
       q("DELETE FROM teachers WHERE id = ?", teacherId),

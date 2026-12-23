@@ -618,7 +618,6 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
         await rooms().classDeleted(MY_APPS, a.class_id);
         await store.clearClass(a.class_id, now());
       }
-      await q("DELETE FROM meta WHERE key = ?", `list:${teacher.id}`).run();
       return next();
     }));
   }
