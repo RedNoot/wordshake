@@ -86,7 +86,14 @@ function Editor({ cls, shared, draft, onSaved, onCancel }) {
       setSaving(false);
       if (!r.ok) return setError(errorText(r.body));
       const missed = [];
-      if ((r.body.skipped || []).length) missed.push(`Not added, because the class already has ${r.body.skipped.length === 1 ? "that name" : "those names"}: ${r.body.skipped.join(", ")}. If it's another child, add them again with one more letter, e.g. Ava Mo.`);
+      const same = r.body.skipped || [];
+      if (same.length) {
+        // My apps shortens names to a first name and an initial, so two children can look the same: ask, then keep both.
+        const both = window.confirm(`${r.body.class.name} already has the same first name and initial as: ${same.join(", ")}.\n\nIs this a different child? OK adds them with a name you can tell apart. Cancel leaves them out.`);
+        const again = both && await send(`/api/my-apps/classes/${encodeURIComponent(r.body.class.id)}`, "PUT", { add: same, keepBoth: true });
+        if (again && again.ok) return onSaved(again.body.class, "");
+        missed.push(`Not added: ${same.join(", ")}.${both ? " Something went wrong. Open Edit and try again." : ""}`);
+      }
       if (r.body.failed) missed.push("The class was made, but its students weren't added. Open Edit and add them again.");
       return onSaved(r.body.class, missed.join(" "));
     }

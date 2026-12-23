@@ -543,7 +543,7 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
           rooms().signedOut(MY_APPS, id, sid);
         }
         for (const [sid, n] of rename) await acct().renameStudent(token, id, sid, n.trim().slice(0, 80)).catch(ignoreGone);
-        if (add.length) { const r = await acct().addStudents(token, id, add); skipped = r.skipped_typed || r.skipped || []; }
+        if (add.length) { const r = await acct().addStudents(token, id, add, b.keepBoth === true ? { keep_both: true } : {}); skipped = r.skipped_typed || r.skipped || []; }
       } catch (e) { if (!(e instanceof AccountsError || e.name === "TimeoutError")) throw e; failed = trouble(e); }
       if (typeof b.homePlay === "boolean") await q("UPDATE classes SET home_play = ?, ver = ver + 1 WHERE teacher_id = ? AND id = ?", b.homePlay ? 1 : 0, MY_APPS, id).run();
       await readList(teacher, token).catch(() => {});

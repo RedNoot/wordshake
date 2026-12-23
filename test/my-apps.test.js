@@ -51,9 +51,9 @@ function pretendMyApps() {
     makeClass: async (token, b) => { const c = { id: id("c"), name: b.name, code: b.code || `CODE${++n}`, teachers: [T(token)], students: [] }; m.classes.set(c.id, c); return c; },
     renameClass: async (token, cid, name) => { here(token, cid).name = name; },
     newCode: async (token, cid, code) => { if ([...m.classes.values()].some(c => c.code === code)) no(409, "code-taken"); here(token, cid).code = code; return { code }; },
-    addStudents: async (token, cid, names) => {
+    addStudents: async (token, cid, names, { keep_both = false } = {}) => {
       const c = here(token, cid), skipped = [], added = [];
-      for (const name of names) if (c.students.some(s => s.name === name)) skipped.push(name); else { const s = { id: id("s"), name, pin: [4, 5, 6], shown: 0 }; c.students.push(s); added.push(s); }
+      for (const name of names) if (!keep_both && c.students.some(s => s.name === name)) skipped.push(name); else { const s = { id: id("s"), name: c.students.some(s => s.name === name) ? `${name} 2` : name, pin: [4, 5, 6], shown: 0 }; c.students.push(s); added.push(s); }
       return { added, skipped, skipped_typed: skipped };
     },
     renameStudent: async (token, cid, sid, name) => { (here(token, cid).students.find(s => s.id === sid) || no(404, "no-student")).name = name; },
@@ -174,6 +174,11 @@ test("a teacher edits the list from WordShake, and a stale page can't undo someo
   const put = await a.call("PUT", `/api/my-apps/classes/${id}`, { name: "3A Reds", add: ["Noa"], rename: { [mia.id]: "Mia K" }, remove: [leo.id], homePlay: false });
   assert.deepEqual(put.body.class.students.map(s => s.name), ["Mia K", "Zoe", "Noa"]);
   assert.deepEqual([put.body.class.name, put.body.class.homePlay], ["3A Reds", false]);
+  // The same name again: left out, until the teacher says it's another child.
+  assert.deepEqual((await a.call("PUT", `/api/my-apps/classes/${id}`, { add: ["Zoe"] })).body.skipped, ["Zoe"]);
+  const both = (await a.call("PUT", `/api/my-apps/classes/${id}`, { add: ["Zoe"], keepBoth: true })).body;
+  assert.deepEqual([both.skipped, both.class.students.map(s => s.name)], [[], ["Mia K", "Zoe", "Noa", "Zoe 2"]]);
+  await a.call("PUT", `/api/my-apps/classes/${id}`, { remove: [both.class.students[3].id] });
   await a.call("POST", "/api/my-apps/classes", { name: "Other", code: "TAKEN" });
   const bad = await a.call("PUT", `/api/my-apps/classes/${id}`, { name: "Nope", code: "TAKEN" });
   assert.deepEqual([bad.status, bad.body.error, bad.body.class.name], [409, "code-taken", "3A Reds"]);
