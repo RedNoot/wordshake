@@ -52,7 +52,7 @@
    Prove it with kit/deletion-check.mjs in your end-to-end test.
    Merging (no teacher token): a teacher joined a school and two copies of a child became one. Move whatever you hold
    for `from` onto `to` (keep your own copy for `to` if you have both). Same cursor rules as deleted:
-     await acct.merged(after)                      // { merged: [{ from, to }], classes: [{ from, to }], next, more }
+     await acct.merged(after, limit?)              // { merged: [{ from, to }], classes: [{ from, to }], next, more }
    classes: two copies of a class became one; move its games and settings too. The old class id is ALSO on the deletions
    list, so the order matters. Each time: 1. read a page of deleted; 2. read ALL of merged and apply it; 3. apply that
    page of deleted. (Merges first and deletions second can miss a join made between the two reads.)
@@ -141,7 +141,7 @@ export function accounts({ app, secret, base = ISSUER, issuer = ISSUER, fetch: f
     saveHouses: (teacher, houses) => call('PUT', '/api/app/houses', { teacher, body: { houses } }),
     saveDetails: (teacher, classId, students) => call('PUT', `/api/app/classes/${encodeURIComponent(classId)}/details`, { teacher, body: { students } }),
     deleted: (after = 0, limit) => call('GET', `/api/app/deleted?after=${Number(after) || 0}${limit ? `&limit=${Number(limit)}` : ''}`),
-    merged: (after = 0) => call('GET', `/api/app/merged?after=${Number(after) || 0}`),
+    merged: (after = 0, limit) => call('GET', `/api/app/merged?after=${Number(after) || 0}${limit ? `&limit=${Number(limit)}` : ''}`),
     support: teacher => call('GET', '/api/app/support', { teacher }),
     supportLater: teacher => call('POST', '/api/app/support/later', { teacher, body: {} }),
   };
