@@ -26,7 +26,7 @@
     ignore: [],             // messages (strings or regexes) never worth reporting
     context: null,          // function returning extra facts, e.g. () => ({ screen: "lobby", players: 12 })
     beforeSend: null,       // function(report) -> report, or null to drop it
-    theme: { accent: "#3e63dd", bg: "#ffffff", text: "#1c2024" },
+    theme: { accent: "#3e63dd", bg: "#ffffff", text: "#1c2024" },   // optional: onAccent (text on accent, #fff), line (borders, #d0d5dd)
   };
   var started = Date.now(), sent = 0, crumbs = [], extra = {}, seen = {}, ready = false;
   var QUEUE_KEY = "appReporter.queue", DEVICE_KEY = "appReporter.device";
@@ -185,6 +185,7 @@
     if (/^Script error\.?$/.test(msg)) return true;                         // cross-origin script, no details
     if (/ResizeObserver loop/.test(msg)) return true;                       // harmless browser noise
     if (/(chrome|moz|safari(-web)?)-extension:\/\//.test(stack)) return true; // someone's browser extension
+    if (/cloudflareinsights\.com\/beacon/.test(msg)) return true;           // Cloudflare's analytics, added by the host; blockers stop it
     for (var i = 0; i < cfg.ignore.length; i++) {
       var r = cfg.ignore[i];
       if (typeof r === "string" ? msg.indexOf(r) >= 0 : r.test(msg)) return true;
@@ -235,23 +236,23 @@
     host.setAttribute("data-app-reporter", "");
     document.body.appendChild(host);
     root = host.attachShadow ? host.attachShadow({ mode: "open" }) : host;
-    var t = cfg.theme;
+    var t = cfg.theme, on = t.onAccent || "#fff", line = t.line || "#d0d5dd";
     var style = document.createElement("style");
     style.textContent =
       ":host{all:initial}*{box-sizing:border-box;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}" +
-      ".fab{position:fixed;bottom:16px;z-index:2147483646;border:0;border-radius:999px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;background:" + t.accent + ";color:#fff;box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:.9}" +
+      ".fab{position:fixed;bottom:16px;z-index:2147483646;border:0;border-radius:999px;padding:10px 16px;font-size:14px;font-weight:600;cursor:pointer;background:" + t.accent + ";color:" + on + ";box-shadow:0 4px 14px rgba(0,0,0,.25);opacity:.9}" +
       ".fab:hover,.fab:focus-visible{opacity:1}.fab.right{right:16px}.fab.left{left:16px}" +
       ".back{position:fixed;inset:0;z-index:2147483647;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:16px}" +
       ".card{background:" + t.bg + ";color:" + t.text + ";border-radius:16px;width:100%;max-width:440px;padding:22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}" +
       "h2{margin:0 0 14px;font-size:20px}label{display:block;font-size:13px;font-weight:600;margin:12px 0 6px}" +
-      ".kinds{display:flex;gap:8px}.kinds button{flex:1;padding:10px;border-radius:10px;border:2px solid #d0d5dd;background:transparent;color:inherit;font-size:14px;cursor:pointer}" +
+      ".kinds{display:flex;gap:8px}.kinds button{flex:1;padding:10px;border-radius:10px;border:2px solid " + line + ";background:transparent;color:inherit;font-size:14px;cursor:pointer}" +
       ".kinds button[aria-pressed=true]{border-color:" + t.accent + ";background:" + t.accent + "1a;font-weight:600}" +
-      "textarea,input{width:100%;padding:10px;border-radius:10px;border:1px solid #d0d5dd;font-size:15px;color:inherit;background:transparent}textarea{min-height:110px;resize:vertical}" +
+      "textarea,input{width:100%;padding:10px;border-radius:10px;border:1px solid " + line + ";font-size:15px;color:inherit;background:transparent}textarea{min-height:110px;resize:vertical}" +
       ".row{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}.row button{padding:10px 18px;border-radius:10px;border:0;font-size:15px;cursor:pointer;font-weight:600}" +
-      ".go{background:" + t.accent + ";color:#fff}.go:disabled{opacity:.5;cursor:default}.no{background:transparent;color:inherit}" +
+      ".go{background:" + t.accent + ";color:" + on + "}.go:disabled{opacity:.5;cursor:default}.no{background:transparent;color:inherit}" +
       ".note{font-size:12px;opacity:.7;margin-top:10px}" +
       ".toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:2147483647;background:#1c2024;color:#fff;border-radius:12px;padding:12px 16px;font-size:14px;display:flex;gap:12px;align-items:center;box-shadow:0 8px 30px rgba(0,0,0,.3);max-width:calc(100% - 32px)}" +
-      ".toast button{border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}.toast .go{background:" + t.accent + "}.toast .no{color:#fff}";
+      ".toast button{border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer}.toast .go{background:" + t.accent + ";color:" + on + "}.toast .no{color:#fff}";
     root.appendChild(style);
     return root;
   }
