@@ -1,0 +1,9 @@
+# Copy to .dev.vars for `npm run cf:dev` (git-ignored). Never put real secrets in the example.
+SESSION_SECRET=change-me-to-a-long-random-string
+ACCOUNTS_SECRET=local-only
+# A local Accounts (D:\accounts, npm run dev) for real My apps sign-in; leave out to use only /auth/dev.
+# ACCOUNTS_BASE=http://localhost:8787
+DEV_LOGIN=on
+SECURE_COOKIES=off
+# Only while loading a copy from Firestore (scripts/load-copy.mjs): 24 characters or more.
+# IMPORT_SECRET=

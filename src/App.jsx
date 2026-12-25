@@ -8,12 +8,14 @@ import { Board } from "./components/Board.jsx";
 import { WordOfGame } from "./components/WordOfGame.jsx";
 import { WordWall, bestLine } from "./components/WordWall.jsx";
 import { SoundCard } from "./components/SoundCard.jsx";
-import { signInConfigured, initAuth, signIn, signOut, authFetch, getIdToken } from "./auth.js";
+import { signInConfigured, initAuth, signIn, signOut, authFetch, getIdToken, MY_APPS_URL } from "./auth.js";
 import { getSocket, call } from "./net.js";
 import { ClassLists } from "./ClassLists.jsx";
 import { Lobby } from "./Lobby.jsx";
 import { TeamResults, winnerLine } from "./Teams.jsx";
 import { Progress } from "./Progress.jsx";
+import { MovedNotice } from "./MovedNotice.jsx";
+import { keepNews, moveAll, movedNews, myAppsState, peekBack, signInQuietly } from "./myApps.js";
 import { Guide, guideDone, markGuideDone } from "./Guide.jsx";
 import { Opener, Celebrate, Stars, Highlights } from "./RoundEnd.jsx";
 
@@ -23,6 +25,8 @@ const roomPhaseFor = phase => (phase === "countdown" || phase === "playing" ? "p
 const ROOM_ERRORS = {
   "class-not-found": "That class list no longer exists. Pick another class.",
   offline: "Can't reach the WordShake server. Check your connection and try again.",
+  "class-moving": "That class is just moving into My apps. Try again in a few seconds.",
+  "my-apps-down": "This class's names haven't loaded yet, and My apps isn't answering. Try again in a minute, or open the room as Guests only.",
   "token-expired": "Your sign-in has expired. Sign out and sign in again.",
 };
 
@@ -69,12 +73,27 @@ export default function WordShakeWorkbook() {
   const [remaining, setRemaining] = useState(180);
   const [paused, setPaused] = useState(false);
   const [step, setStep] = useState(0);
+  // Full screen for the projector: the button follows the browser's own state, so Esc stays in sync.
+  const [fullscreen, setFullscreen] = useState(() => !!document.fullscreenElement);
+  useEffect(() => {
+    const h = () => setFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", h);
+    return () => document.removeEventListener("fullscreenchange", h);
+  }, []);
+  const toggleFullscreen = () => {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else document.documentElement.requestFullscreen().catch(() => {});
+  };
   const [pathWord, setPathWord] = useState(0);
   const [accountsReady, setAccountsReady] = useState(false);
   const [account, setAccount] = useState(null);
   const [accountNote, setAccountNote] = useState("");
   const [isNew, setIsNew] = useState(false);
   const [classes, setClasses] = useState(null);
+  const [myApps, setMyApps] = useState(null);      // the classes shared with My apps (null: not known, or the old server)
+  const [moving, setMoving] = useState(false);      // older classes are moving into My apps right now
+  const [news, setNews] = useState(movedNews);      // what moved, until the teacher has read it
+  const [picking, setPicking] = useState(false);    // My classes opens on the dice picker
   const [guide, setGuide] = useState(null);  // the getting-started steps: null = show them to a teacher who hasn't set up yet
   const showGuide = guide ?? (!!account && !!classes && (isNew || classes.length === 0) && !guideDone());
   const hideGuide = () => { markGuideDone(); setGuide(false); };
@@ -95,6 +114,8 @@ export default function WordShakeWorkbook() {
   const [boardBox, setBoardBox] = useState(null);
   const boardRoom = useBoxSize(boardBox);
   const [saveStatus, setSaveStatus] = useState(null);  // { n, ok, retrying }: whether this round reached the class's progress
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const pausedRef = useRef(false);
@@ -142,28 +163,57 @@ export default function WordShakeWorkbook() {
     }
     setPhase(p => (p === "loading" || p === "home" ? "setup" : p));
     // A teacher with one class gets it picked for them, so a room can't open as Guests only (and save nothing) by accident.
-    authFetch("/api/classes").then(r => (r.ok ? r.json() : [])).then(cs => {
-      setClasses(cs);
-      setSettings(v => (cs.length === 1 && !cs.some(c => c.id === v.classId) ? { ...v, classId: cs[0].id } : v));
-    }).catch(() => setClasses([]));
-    resumeRoom();
+    if (peekBack()) setPhase(p => (p === "setup" ? "classes" : p));   // back from My apps' sign-in, part way through a change
+    await Promise.all([loadClasses().catch(() => setClasses([])), resumeRoom()]);
+    connectMyApps();
+  };
+  const loadClasses = async () => {
+    const r = await authFetch("/api/classes");
+    if (!r.ok) throw new Error("classes");
+    const cs = await r.json();
+    setClasses(cs);
+    setSettings(v => (cs.length === 1 && !cs.some(c => c.id === v.classId) ? { ...v, classId: cs[0].id } : v));
+  };
+  // Read the list again from My apps, and the classes with it.
+  const refreshClasses = async () => {
+    const s = await myAppsState();
+    if (s) setMyApps(s);
+    await loadClasses().catch(() => {});
+    return s;
+  };
+  // Classes are shared with My apps: fetch the latest list, and move any older classes across. Never in the way of a lesson.
+  const connectMyApps = async () => {
+    const s = await refreshClasses();
+    if (!s) return;
+    const quiet = () => !roomRef.current && !busyRef.current && ["setup", "home"].includes(phaseRef.current);
+    if (s.renew && quiet() && signInQuietly()) return;
+    if (!s.toMove || !s.ready) return;
+    setMoving(true);
+    const moved = await moveAll((from, id) => setSettings(v => (v.classId === from ? { ...v, classId: id } : v))).catch(() => movedNews());
+    if (moved) setNews(moved);
+    await refreshClasses();
+    setMoving(false);
   };
 
   useEffect(() => {
     if (!signInConfigured) return;
-    initAuth().then(loadAccount).catch(() => { setPhase("home"); setAccountNote("Google sign-in didn't finish. Please try again."); });
-    // If Google can't be reached (e.g. blocked on the school network), don't leave the teacher on a loading screen.
+    initAuth().then(loadAccount).catch(() => { setPhase("home"); setAccountNote("Sign-in didn't finish. Please try again."); });
+    // Back from My apps without signing in (the sign-in was cancelled, or took too long).
+    const back = new URLSearchParams(window.location.search).get("signin");
+    if (back) {
+      setAccountNote(back === "unavailable" ? "Sign-in is unavailable right now." : "Sign-in didn't finish. Please try again.");
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    // If the server can't be reached, don't leave the teacher on a loading screen.
     const t = setTimeout(() => setPhase(p => (p === "loading" ? "home" : p)), 8000);
     return () => clearTimeout(t);
   }, []); // eslint-disable-line
 
-  const signInHere = () => signIn().then(loadAccount).catch(e => {
-    if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") setAccountNote("Google sign-in didn't finish. Please try again.");
-  });
+  const signInHere = () => signIn();   // leaves for My apps, and comes back signed in
   const signOutHere = async () => {
     if (roomRef.current) await call("host:close");
     await signOut();
-    setAccount(null); setAccountNote(""); setClasses(null); setRoom(null); setIsNew(false);
+    setAccount(null); setAccountNote(""); setClasses(null); setRoom(null); setIsNew(false); setMyApps(null); setNews(null); keepNews(null);
     setPhase("home");
   };
 
@@ -489,6 +539,7 @@ export default function WordShakeWorkbook() {
     const h = e => {
       if (["ArrowRight", "PageDown", " ", "Enter"].includes(e.key)) { e.preventDefault(); next(); }
       if (["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); back(); }
+      if (e.key === "f" || e.key === "F") toggleFullscreen();
     };
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
@@ -561,9 +612,16 @@ export default function WordShakeWorkbook() {
           )}
         </div>
         {["countdown", "playing", "reveal"].includes(phase) && (
-          <button className="ws-btn" onClick={toSettings} style={{ background: "none", border: `1px solid ${T.faint}`, color: T.mist, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>
-            {room ? "✕ Back to lobby" : "✕ Quit to settings"}
-          </button>
+          <div style={{ display: "flex", gap: 8 }}>
+            {document.fullscreenEnabled && (
+              <button className="ws-btn" onClick={toggleFullscreen} style={{ background: "none", border: `1px solid ${T.faint}`, color: T.mist, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>
+                {fullscreen ? "⤡ Exit full screen" : "⛶ Full screen"}
+              </button>
+            )}
+            <button className="ws-btn" onClick={toSettings} style={{ background: "none", border: `1px solid ${T.faint}`, color: T.mist, borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>
+              {room ? "✕ Back to lobby" : "✕ Quit to settings"}
+            </button>
+          </div>
         )}
         {["setup", "classes", "progress"].includes(phase) && signInConfigured && accountsReady && (account ? (
           <div style={{ display: "flex", alignItems: "baseline", gap: 14, fontSize: 14, color: T.mist, flexWrap: "wrap" }}>
@@ -571,6 +629,7 @@ export default function WordShakeWorkbook() {
             {phase !== "classes" && <button className="ws-btn" onClick={() => setPhase("classes")} style={{ background: "none", border: `1px solid ${T.faint}`, color: "var(--ws-text)", borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>My classes</button>}
             {phase !== "progress" && <button className="ws-btn" onClick={() => setPhase("progress")} style={{ background: "none", border: `1px solid ${T.faint}`, color: "var(--ws-text)", borderRadius: 8, padding: "6px 12px", cursor: "pointer", fontSize: 13 }}>Progress</button>}
             <a href="/privacy" style={{ color: T.mist, fontSize: 14 }}>Privacy</a>
+            <a href={MY_APPS_URL} style={{ color: T.mist, fontSize: 14 }}>All my apps</a>
             <span>Signed in as <b style={{ color: "var(--ws-text)" }}>{account.displayName || account.email}</b></span>
             <button className="ws-btn" onClick={signOutHere} style={{ background: "none", border: "none", color: T.mist, textDecoration: "underline", cursor: "pointer", fontSize: 14, padding: 0 }}>Sign out</button>
           </div>
@@ -608,10 +667,10 @@ export default function WordShakeWorkbook() {
 
           <section style={{ width: "min(460px, 100%)", boxSizing: "border-box", border: `1px solid ${T.faint}`, background: "rgb(var(--ws-fg) / .04)", borderRadius: 18, padding: "16px 20px", display: "grid", gap: 10 }}>
             <h2 className="ws-display" style={{ margin: 0, fontSize: 22 }}>Teachers</h2>
-            <p style={{ margin: 0, color: T.mist, fontSize: 15, lineHeight: 1.5 }}>Sign in to run class games, keep class lists and see progress. Any Google account works, school or personal.</p>
+            <p style={{ margin: 0, color: T.mist, fontSize: 15, lineHeight: 1.5 }}>Sign in to run class games, keep class lists and see progress. You sign in with My apps, the same sign-in as your other RobMakes apps.</p>
             {signInConfigured ? (
               <button className="ws-btn ws-display" onClick={signInHere} style={{ fontSize: 19, fontWeight: 700, background: T.amber, color: T.ink, border: "none", borderRadius: 12, padding: "11px 18px", cursor: "pointer", boxShadow: "0 4px 0 var(--ws-amber-edge)" }}>
-                Sign in with Google
+                Sign in with My apps
               </button>
             ) : <div style={{ color: T.amber, fontSize: 15 }}>Sign-in is unavailable right now.</div>}
             <button className="ws-btn" onClick={() => { setSettings(v => ({ ...v, mode: "workbook" })); setPhase("setup"); }} style={{ background: "none", border: "none", color: T.mist, textDecoration: "underline", cursor: "pointer", fontSize: 14.5, padding: 0, justifySelf: "start" }}>
@@ -625,8 +684,8 @@ export default function WordShakeWorkbook() {
       {/* ---------- CLASS LISTS ---------- */}
       {phase === "classes" && (
         <main style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", padding: "18px 20px 40px" }}>
-          <ClassLists classes={classes} setClasses={setClasses} onCreated={id => setSettings(v => ({ ...v, classId: id }))} onDone={() => setPhase("setup")}
-            onAccountDeleted={async () => { roomRef.current = null; await signOutHere(); setAccountNote("Your WordShake account and all its classes have been deleted."); }} />
+          <ClassLists classes={classes} setClasses={setClasses} myApps={myApps} refresh={refreshClasses} picking={picking} onCreated={id => setSettings(v => ({ ...v, classId: id }))} onDone={() => { setPicking(false); setPhase("setup"); }}
+            onAccountDeleted={async () => { roomRef.current = null; await signOutHere(); setAccountNote(myApps ? "Your WordShake account has been deleted. Your class lists are still in My apps." : "Your WordShake account and all its classes have been deleted."); }} />
         </main>
       )}
 
@@ -664,6 +723,8 @@ export default function WordShakeWorkbook() {
                   {accountNote}
                 </div>
               )}
+              {account && moving && !room && <div role="status" style={{ color: T.mist, fontSize: 15.5 }}>Moving your classes into My apps…</div>}
+              {account && news && !room && <MovedNotice key={news.moved.length} news={news} onDone={() => { keepNews(null); setNews(null); refreshClasses(); }} />}
               {account && showGuide && (
                 <Guide name={(account.displayName || "").split(" ")[0]} isNew={isNew} classes={classes} onAddClass={() => setPhase("classes")} onClose={hideGuide} />
               )}
@@ -689,7 +750,7 @@ export default function WordShakeWorkbook() {
               {online && !account && (
                 <div style={{ fontSize: 16, color: T.mist, textAlign: "center" }}>
                   Online games need a teacher account.{" "}
-                  {accountsReady && <button className="ws-btn" onClick={signInHere} style={{ ...link, color: T.amber, fontSize: 16, padding: 0, minHeight: 0 }}>Sign in with Google</button>}
+                  {accountsReady && <button className="ws-btn" onClick={signInHere} style={{ ...link, color: T.amber, fontSize: 16, padding: 0, minHeight: 0 }}>Sign in with My apps</button>}
                 </div>
               )}
 
@@ -705,9 +766,12 @@ export default function WordShakeWorkbook() {
                   </div>
                   <div style={{ fontSize: 13.5, color: T.mist, display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap", justifyContent: "center" }}>
                     Students tap their name from the class list. Anyone not on it can join as a guest.
-                    <button className="ws-btn" onClick={() => setPhase("classes")} style={{ ...link, fontSize: 13.5 }}>
-                      {classes && classes.length ? "Manage classes" : "Add a class list"}
+                    <button className="ws-btn" onClick={() => { setPicking(!!myApps && !myApps.canMake && !(classes || []).length); setPhase("classes"); }} style={{ ...link, fontSize: 13.5 }}>
+                      {classes && classes.length ? "Manage classes" : myApps && !myApps.canMake ? "Choose classes" : "Add a class list"}
                     </button>
+                    {myApps && myApps.canMake && myApps.choices.some(c => !c.on || !c.mine) && (
+                      <button className="ws-btn" onClick={() => { setPicking(true); setPhase("classes"); }} style={{ ...link, fontSize: 13.5 }}>Choose classes</button>
+                    )}
                   </div>
                 </div>
               ))}
@@ -817,7 +881,7 @@ export default function WordShakeWorkbook() {
 
       {/* ---------- REVEAL ---------- */}
       {phase === "reveal" && game && S && (
-        <main style={{ flex: 1, display: "flex", flexDirection: "column", padding: "8px 24px 16px", overflow: "hidden" }}>
+        <main style={{ flex: 1, display: "flex", flexDirection: "column", padding: "8px 24px 16px", overflow: "hidden", position: "relative" }}>
           <div key={step} className="ws-fade" style={{ flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 20, overflow: "hidden", minHeight: 0 }}>
 
             {steps[step].t === "open" && <Opener live={live} found={foundNow ? foundNow.length : null} total={S.total} />}
@@ -980,16 +1044,14 @@ export default function WordShakeWorkbook() {
             </div>
           )}
 
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 18, paddingTop: 10 }}>
-            <button className="ws-btn" onClick={back} disabled={step === 0} style={{ background: "none", border: `1px solid ${T.faint}`, color: step === 0 ? "rgb(var(--ws-fg) / .25)" : T.mist, borderRadius: 10, padding: "10px 18px", cursor: step === 0 ? "default" : "pointer", fontSize: 16 }}>← Back</button>
-            <div style={{ display: "flex", gap: 6 }}>
-              {steps.map((_, i) => <span key={i} style={{ width: 8, height: 8, borderRadius: "50%", background: i === step ? T.amber : "rgb(var(--ws-fg) / .2)" }} />)}
-            </div>
-            <button className="ws-btn ws-display" onClick={next} disabled={step === steps.length - 1}
-              style={{ background: step === steps.length - 1 ? "rgb(var(--ws-fg) / .1)" : T.amber, color: step === steps.length - 1 ? "rgb(var(--ws-fg) / .35)" : T.ink, border: "none", borderRadius: 10, padding: "10px 22px", cursor: step === steps.length - 1 ? "default" : "pointer", fontSize: 17, fontWeight: 700 }}>
-              Next →
-            </button>
-            <span style={{ color: "rgb(var(--ws-fg) / .35)", fontSize: 12 }}>arrow keys / clicker work too</span>
+          {/* small corner controls for touch screens; keys and clickers work too */}
+          <div style={{ position: "absolute", right: 20, bottom: 16, display: "flex", gap: 8 }}>
+            {step > 0 && (
+              <button className="ws-btn" onClick={back} aria-label="Back" style={{ background: "none", border: `1px solid ${T.faint}`, color: T.mist, borderRadius: 10, padding: "8px 14px", cursor: "pointer", fontSize: 15 }}>←</button>
+            )}
+            {step < steps.length - 1 && (
+              <button className="ws-btn ws-display" onClick={next} style={{ background: T.amber, color: T.ink, border: "none", borderRadius: 10, padding: "8px 18px", cursor: "pointer", fontSize: 16, fontWeight: 700 }}>Next →</button>
+            )}
           </div>
         </main>
       )}

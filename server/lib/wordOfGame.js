@@ -1,6 +1,4 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import { readData } from "#data";
 import { SW_WORDS } from "./phonics.js";
 
 /*
@@ -10,8 +8,7 @@ import { SW_WORDS } from "./phonics.js";
  * (data/common-words.txt) with today's sound, any common word, any Sounds-Write word (vetted, decodable, no names
  * or rude words), then any answer. Within that, the shortest lengths win (3 or 4 letters where the board has them).
  */
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const COMMON = new Set(fs.readFileSync(path.join(__dirname, "..", "data", "common-words.txt"), "utf8")
+const COMMON = new Set(readData("common-words.txt")
   .split("\n").filter(l => !l.startsWith("#")).join(" ").split(/\s+/).filter(Boolean));
 const EASY = new Set(SW_WORDS);
 

@@ -1,15 +1,11 @@
-import fs from "fs";
-import path from "path";
-import { fileURLToPath } from "url";
+import { readData } from "#data";
 import { neighborsFor } from "./solver.js";
 import { BLOCKLIST } from "./blocklist.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
 /* Certified Sounds-Write word table (built offline from pronunciation-aligned data;
    regenerate with build-phonics-table.js). The app only ever looks words up here.
-   Loaded from disk at server start instead of embedding it in the bundle. */
-const PHONICS_TABLE_SRC = fs.readFileSync(path.join(__dirname, "..", "data", "phonics-table.txt"), "utf8");
+   Read at server start (from disk on Node, bundled into the Cloudflare Worker: see #data). */
+const PHONICS_TABLE_SRC = readData("phonics-table.txt");
 
 const PH_TABLE = {};   // sound -> spelling -> Map(word -> highlight ranges)
 export const PH_LISTS = {};   // sound -> spelling -> [{w, ranges}] shortest-first (seed words)

@@ -4,3 +4,6 @@ dist/
 *.log
 firebase-service-account*.json
 .claude/
+.dev.vars
+.wrangler/
+copy/
