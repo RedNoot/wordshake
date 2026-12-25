@@ -2,6 +2,8 @@
 
 _Updated 2026-12-23. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
 
+**LIVE 2026-12-26 as 141-fc5a185** (way back `9d339a23-a850-4422-80b3-59be28a89bc9`): Shake says so and gives the button back when the server doesn't answer (g-018bf4cf), and the newer AppReporter kit (g-032afabc). Pages only; `/api/status` keeps saying 134 until the game server restarts.
+
 **LIVE 2026-12-25 as 134-a915495** (`9d339a23-a850-4422-80b3-59be28a89bc9`; way back `f40368c1-f12d-442f-818e-043f4c5f2e8e` = 132-69bf93b): nothing on My apps' deletions list is applied while joins are still waiting (`readFeeds` in `worker/my-apps.js`). Before, over 100 joins waiting could erase an old class copy before its games moved; it never happened to real data. A class of 28 with 100 games took about half a second on Rob's PC.
 
 **LIVE 2026-12-23 as 132-69bf93b (Rob's go):** one class list shared with My apps. Plan, mockup and rules: the accounts repo, `docs/wordshake-connection.md`. **No class has moved yet:** each teacher's classes move at their next sign-in, and nobody has signed in since the release. Rob goes first and checks class names, codes and one student's stars.
