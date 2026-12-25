@@ -363,8 +363,8 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
     rooms().classMoved({ ownerId: MY_APPS, classId: from }, { ownerId: MY_APPS, classId: to }, null);
   }
 
-  // One page of deletions, all the joins, the joins applied, then that page. In that order: a joined child's old id is
-  // on the deletions list too. A class being played waits (its stars are still on the way): next time will do.
+  // One page of deletions, all the joins, the joins applied, then that page. In that order: a joined class's old id is
+  // on the deletions list too, so while any join is still waiting nothing is deleted. A class being played waits (its stars are still on the way): next time will do.
   let feedsAt = 0, feedsRun = null;
   function feeds({ force = false } = {}) {
     if (feedsRun) return feedsRun;
@@ -375,8 +375,8 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
   }
   async function readFeeds() {
     const page = await acct().deleted(Number(await getMeta("acctDeletedNext")) || 0, 80);
-    for (let i = 0; i < 20; i++) {
-      const m = await acct().merged(Number(await getMeta("acctMergedNext")) || 0);
+    for (let i = 0; ; i++) {
+      const m = await acct().merged(Number(await getMeta("acctMergedNext")) || 0, 60);
       const busy = new Set((m.classes || []).flatMap(c => [c.from, c.to]));
       for (const s of m.merged || []) for (const c of [...await listsWith(s.from), ...await listsWith(s.to)]) if (c.teacher_id === MY_APPS) busy.add(c.id);
       for (const id of busy) if (await rooms().classBusy(MY_APPS, id)) return { more: false, waiting: true };
@@ -384,6 +384,7 @@ export function createMyApps({ db, store, auth, rooms, now = Date.now }) {
       for (const c of m.classes || []) await joinClasses(c.from, c.to);
       if (m.next != null) await putMeta("acctMergedNext", m.next).run();
       if (!m.more) break;
+      if (i >= 4) { feedsAt = 0; return { more: true }; }   // the rest next time, before any deletion
     }
     const order = ["student", "class", "teacher"];
     for (const d of [...(page.deleted || [])].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind))) {

@@ -2,6 +2,8 @@
 
 _Updated 2026-12-23. Read this first in a new session, and update it as each step finishes. This repo is public: keep this file free of names, keys and anything private._
 
+**LIVE 2026-12-25 as 134-a915495** (`9d339a23-a850-4422-80b3-59be28a89bc9`; way back `f40368c1-f12d-442f-818e-043f4c5f2e8e` = 132-69bf93b): nothing on My apps' deletions list is applied while joins are still waiting (`readFeeds` in `worker/my-apps.js`). Before, over 100 joins waiting could erase an old class copy before its games moved; it never happened to real data. A class of 28 with 100 games took about half a second on Rob's PC.
+
 **LIVE 2026-12-23 as 132-69bf93b (Rob's go):** one class list shared with My apps. Plan, mockup and rules: the accounts repo, `docs/wordshake-connection.md`. **No class has moved yet:** each teacher's classes move at their next sign-in, and nobody has signed in since the release. Rob goes first and checks class names, codes and one student's stars.
 - Before it: version `2a1bf37f-0df0-4827-bfc8-a4eb4cd30689` (120-d0557eb). Going back to it: `npx wrangler rollback 2a1bf37f-0df0-4827-bfc8-a4eb4cd30689`, then register WordShake in My apps the old way (accounts STATUS.md).
 - Data as it was before the release: 2026-12-23T10:25:00Z. Cloudflare keeps 30 days (`cf durable-objects export --worker wordshake --class WordShakeServer --name main --timestamp ...` downloads a copy without touching the live site; `cf` needs its own `cf auth login` first). This is new (22 Dec 2026) and is how to rehearse on real data.

@@ -21,7 +21,8 @@ function pretendMyApps() {
   const client = {
     swapCode: async code => m.play || no(400, "bad"),
     deleted: async (after = 0, limit = 500) => { const rows = m.deletions.slice(after, after + limit); return { deleted: rows, next: after + rows.length, more: m.deletions.length > after + limit }; },
-    merged: async (after = 0) => { const rows = m.merges.slice(after); return { merged: rows.filter(r => !r.class), classes: rows.filter(r => r.class), next: m.merges.length, more: false }; },
+    // Five at a time unless asked for more, like the real one.
+    merged: async (after = 0, limit = 5) => { const rows = m.merges.slice(after, after + limit); return { merged: rows.filter(r => !r.class), classes: rows.filter(r => r.class), next: after + rows.length, more: m.merges.length > after + limit }; },
     reserveCodes: async codes => { m.held.push(...codes); return { held: codes.length, taken: [] }; },
     classes: async token => {
       const t = T(token);
@@ -298,6 +299,33 @@ test("two copies of a class become one: stars add up, and a class being played w
   for (let i = 0; i < 2; i++) await w.http("POST", "/api/accounts/poke");
   assert.equal(await stars(w, "c1", "k1"), total);
   assert.equal((await w.store.listGames(MY_APPS, "c1")).filter(g => g.players.k1).length, 2);
+  assert.equal(await w.store.getClass(MY_APPS, "c2"), null);
+});
+
+test("a long queue of joins: nothing is deleted until every one is done, so the old class's games are safe", async t => {
+  const w = await world(t);
+  const kids = p => Array.from({ length: 28 }, (_, i) => ({ id: `${p}${i}`, name: `Kid ${i}`, pin: P1, shown: 3 }));
+  for (const c of ["c1", "c2"]) w.my.classes.set(c, { id: c, name: c, code: `${c}ZZZ`.toUpperCase(), teachers: ["T1"], students: kids(c === "c1" ? "a" : "b") });
+  const a = await w.signIn("T1");
+  await a.call("GET", "/api/my-apps");
+  for (const c of ["c1", "c2"]) await a.call("GET", `/api/my-apps/classes/${c}`);
+  const score = p => Object.fromEntries(kids(p).map((k, i) => [k.id, 10 + i]));
+  await w.store.saveRound(MY_APPS, "c1", "r1", record(score("a")), MON);
+  await w.store.saveRound(MY_APPS, "c2", "r2", record(score("b")), MON);
+  const total = await stars(w, "c1", "a5") + await stars(w, "c2", "b5");
+  // 400 joins of children WordShake never met, then this class's, then the emptied copy on the deletions list.
+  w.my.merges.push(...Array.from({ length: 400 }, (_, i) => ({ from: `x${i}`, to: `y${i}` })), ...kids("b").map((k, i) => ({ from: k.id, to: `a${i}` })), { class: true, from: "c2", to: "c1" });
+  w.my.deletions.push({ kind: "class", id: "c2" });
+  w.my.classes.delete("c2");
+  const poke = async () => (await (await w.http("POST", "/api/accounts/poke")).json()).more;
+  assert.equal(await poke(), true);
+  assert.equal((await w.store.listGames(MY_APPS, "c2")).length, 1, "still waiting: the old class is untouched");
+  let n = 1;
+  while (await poke()) assert.ok(++n < 10);
+  const games = await w.store.listGames(MY_APPS, "c1");
+  assert.equal(games.length, 2);
+  for (const g of games) assert.deepEqual(Object.keys(g.players).sort(), kids("a").map(k => k.id).sort());
+  assert.equal(await stars(w, "c1", "a5"), total);
   assert.equal(await w.store.getClass(MY_APPS, "c2"), null);
 });
 
